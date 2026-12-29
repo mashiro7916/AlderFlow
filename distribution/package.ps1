@@ -11,6 +11,21 @@ $release=Join-Path $BaseDir 'target\release'
 $app=Join-Path $release 'alderflow.exe'
 $null=[IO.Directory]::CreateDirectory($out)
 $null=[IO.Directory]::CreateDirectory($stage)
+$manifest = Join-Path $ProjectRoot 'Cargo.toml'
+$metadata = cargo metadata --no-deps --format-version 1 --manifest-path $manifest
+if ($LASTEXITCODE -ne 0) { throw '無法讀取 Cargo.toml。' }
+$package = ($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'alderflow'
+$version = $package.version
+if ($version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or
+    ($version.Split('.') | Where-Object { [int]$_ -gt 65534 })) {
+    throw 'AlderFlow 版本必須為 X.Y.Z，各段數字不得超過 65534。'
+}
+$versionSource = Join-Path $stage 'Version.cs'
+[IO.File]::WriteAllText($versionSource, @"
+using System.Reflection;
+[assembly: AssemblyVersion("$version.0")]
+[assembly: AssemblyFileVersion("$version.0")]
+"@)
 $icon=(Get-ChildItem -Path (Join-Path $release 'build\alderflow\*\out\alderflow.ico'),(Join-Path $release 'build\alderflow-*\out\alderflow.ico') -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 if (!$icon) { throw '請先編譯 AlderFlow 主程式以產生圖示。' }
 $kit=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin'
@@ -37,7 +52,7 @@ if (!(Test-Path -LiteralPath $msix -PathType Leaf)) { throw '請先編譯包含�
 Copy-Item -LiteralPath (Join-Path $signedMenu 'menu.cer') -Destination (Join-Path $stage 'menu.cer') -Force
 $menuCode=Join-Path $dist 'Menu.cs'
 $menuCert="/resource:$stage\menu.cer,menu.cer"
-& $csc @compile '/r:System.Web.Extensions.dll' '/define:UNINSTALL' "/out:$uninstaller" $menuCert $program $menuCode (Join-Path $dist 'Uninstall.cs')
+& $csc @compile '/r:System.Web.Extensions.dll' '/define:UNINSTALL' "/out:$uninstaller" $menuCert $program $versionSource $menuCode (Join-Path $dist 'Uninstall.cs')
 if ($LASTEXITCODE -ne 0){throw '無法編譯移除程式。'}
 function Write-AlderResource([string]$File,[string]$Name){
     $sourceStream=[IO.File]::OpenRead($File)
@@ -54,7 +69,7 @@ Write-AlderResource $app 'core.gz'
 Write-AlderResource $entry 'entry.gz'
 Write-AlderResource $uninstaller 'remove.gz'
 $setup=Join-Path $out 'AlderFlow-Setup-x64.exe'
-& $csc @compile '/r:System.Web.Extensions.dll' "/out:$setup" "/resource:$stage\core.gz,core.gz" "/resource:$stage\entry.gz,entry.gz" "/resource:$stage\remove.gz,remove.gz" "/resource:$stage\menu.gz,menu.gz" $menuCert $program $menuCode (Join-Path $dist 'Wizard.cs')
+& $csc @compile '/r:System.Web.Extensions.dll' "/out:$setup" "/resource:$stage\core.gz,core.gz" "/resource:$stage\entry.gz,entry.gz" "/resource:$stage\remove.gz,remove.gz" "/resource:$stage\menu.gz,menu.gz" $menuCert $program $versionSource $menuCode (Join-Path $dist 'Wizard.cs')
 if ($LASTEXITCODE -ne 0){throw '無法編譯安裝程式。'}
 if ($InstallerOnly) { Write-Output $setup; return }
 $standalone=Join-Path $out 'AlderFlow-Uninstall-x64.exe'

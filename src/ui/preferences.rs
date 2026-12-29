@@ -56,11 +56,13 @@ pub(super) enum SettingsPage {
     Tabs,
     Browsing,
     Windows,
+    Version,
 }
 
 #[derive(Default)]
 pub(super) struct SettingsState {
     pub(super) page: SettingsPage,
+    pub(super) update: view::version::UpdateState,
     pub(super) original: Option<crate::integration::Options>,
     pub(super) notice: String,
     picker_generation: u64,
@@ -78,6 +80,9 @@ impl Browser {
 
     pub(super) fn settings_page(&mut self, page: SettingsPage, cx: &mut Cx) {
         self.settings.picker_generation += 1;
+        if page != SettingsPage::Version {
+            self.settings.update.cancel();
+        }
         self.settings.page = page;
         // Keep any uncommitted Windows choices while moving between pages.
         if page == SettingsPage::Windows

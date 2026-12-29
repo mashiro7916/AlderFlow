@@ -1,0 +1,288 @@
+//! GitHub release metadata and a bounded, SHA-256-checked download to a caller-owned file.
+//! Run on a worker thread: WinHTTP is synchronous and uses Windows TLS validation.
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::c_void,
+    fs::File,
+    io::{Seek, Write},
+    mem::{size_of, size_of_val},
+    ptr,
+    time::{Duration, Instant},
+};
+use url::{Position, Url};
+use windows::{
+    Win32::Networking::WinHttp::*,
+    core::{HSTRING, PCWSTR, w},
+};
+
+const API: &str = "https://api.github.com/repos/mashiro7916/alderfiles/releases/latest";
+const DOWNLOAD: &str = "https://github.com/mashiro7916/alderfiles/releases/download";
+const ASSET: &str = "AlderFlow-Update-x64.exe";
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+const CANCELLED: &str = "已取消下載。";
+
+pub(crate) enum Check {
+    NoRelease,
+    Current,
+    Available(Release),
+}
+
+#[derive(Clone)]
+pub(crate) struct Release {
+    pub(crate) version: String,
+    pub(crate) notes: String,
+    pub(crate) size: u64,
+    pub(crate) digest: String,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    body: Option<String>,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+    size: u64,
+    digest: Option<String>,
+}
+
+fn stable_version(raw: &str) -> Result<Version, String> {
+    Version::parse(raw)
+        .ok()
+        .filter(|v| v.pre.is_empty() && v.build.is_empty() && v.to_string() == raw)
+        .ok_or_else(|| "發行版本號格式不正確，應為 v主版號.次版號.修訂號。".into())
+}
+
+pub(crate) fn check() -> Result<Check, String> {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let response = Response::get(&Url::parse(API).expect("fixed GitHub API URL"), true)?;
+    if response.status == 404 {
+        return Ok(Check::NoRelease);
+    }
+    response.require_success()?;
+    let mut json = Vec::new();
+    response.read(1024 * 1024, deadline, |chunk, _| {
+        json.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    let latest: Metadata = serde_json::from_slice(&json)
+        .map_err(|_| "無法讀取 GitHub 的版本資訊，請稍後再試。")?;
+    if latest.draft || latest.prerelease {
+        return Ok(Check::NoRelease);
+    }
+    let version = stable_version(latest.tag_name.strip_prefix('v').ok_or("發行標籤缺少 v 前綴。")?)?;
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| "無法辨識目前版本。")?;
+    if !version.cmp_precedence(&current).is_gt() {
+        return Ok(Check::Current);
+    }
+
+    let asset = latest.assets.into_iter()
+        .find(|a| a.name == ASSET && a.state == "uploaded")
+        .ok_or_else(|| format!("v{version} 尚未提供 Windows x64 更新檔，請稍後再試。"))?;
+    if !(1..=MAX_BYTES).contains(&asset.size) {
+        return Err("更新檔大小不符合限制，已停止更新。".into());
+    }
+    let digest = asset.digest.as_deref()
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("GitHub 未提供有效的 SHA-256 校驗值，已停止更新。")?
+        .to_ascii_lowercase();
+
+    let body = latest.body.unwrap_or_default();
+    let mut notes: String = body.trim().chars().take(4000).collect();
+    if notes.len() < body.trim().len() {
+        notes.push('…');
+    }
+    Ok(Check::Available(Release {
+        version: version.to_string(),
+        notes,
+        size: asset.size,
+        digest,
+    }))
+}
+
+pub(crate) fn download(
+    release: &Release,
+    out: &mut File,
+    progress: impl Fn(u64) -> bool,
+) -> Result<(), String> {
+    let version = stable_version(&release.version)?;
+    if !(1..=MAX_BYTES).contains(&release.size) {
+        return Err("更新檔大小不符合限制。".into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(15 * 60);
+    let mut url = Url::parse(&format!("{DOWNLOAD}/v{version}/{ASSET}"))
+        .map_err(|_| "無法建立更新檔網址。")?;
+    let mut redirects = 0;
+    let response = loop {
+        if !progress(0) {
+            return Err(CANCELLED.into());
+        }
+        let response = Response::get(&url, false)?;
+        if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+            response.require_success()?;
+            break response;
+        }
+        if redirects >= 3 {
+            return Err("GitHub 更新檔轉址次數過多。".into());
+        }
+        url = response.asset_location()?;
+        redirects += 1;
+    };
+
+    out.set_len(0).and_then(|_| out.rewind())
+        .map_err(|e| format!("無法準備更新暫存檔：{e}"))?;
+    let mut hasher = Sha256::new();
+    let received = response.read(release.size, deadline, |chunk, total| {
+        out.write_all(chunk).map_err(|e| format!("無法儲存更新檔：{e}"))?;
+        hasher.update(chunk);
+        if !progress(total) {
+            return Err(CANCELLED.into());
+        }
+        Ok(())
+    })?;
+    if received != release.size {
+        return Err("更新檔下載不完整，請重新下載。".into());
+    }
+    let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if digest != release.digest {
+        return Err("更新檔的 SHA-256 與 GitHub 發布的校驗值不符，已停止更新。".into());
+    }
+    out.sync_all().map_err(|e| format!("無法寫入更新檔：{e}"))
+}
+
+struct InternetHandle(*mut c_void);
+
+impl InternetHandle {
+    fn new(raw: *mut c_void) -> Result<Self, String> {
+        if raw.is_null() {
+            Err(format!("無法建立 GitHub 連線：{}", std::io::Error::last_os_error()))
+        } else {
+            Ok(Self(raw))
+        }
+    }
+}
+
+impl Drop for InternetHandle {
+    fn drop(&mut self) {
+        unsafe { let _ = WinHttpCloseHandle(self.0); }
+    }
+}
+
+// Drop the request before its parent handles.
+struct Response {
+    request: InternetHandle,
+    _connection: InternetHandle,
+    _session: InternetHandle,
+    status: u32,
+}
+
+fn network_error(e: windows::core::Error) -> String {
+    format!("無法連線至 GitHub，請檢查網路後重試。{e}")
+}
+
+impl Response {
+    fn get(url: &Url, api: bool) -> Result<Self, String> {
+        let host = HSTRING::from(url.host_str().ok_or("更新網址缺少主機名稱。")?);
+        let path = HSTRING::from(&url[Position::BeforePath..Position::AfterQuery]);
+        let extras = if api {
+            "Accept: application/vnd.github+json\r\nCache-Control: no-cache\r\n"
+        } else {
+            "Accept: application/octet-stream\r\n"
+        };
+        let headers: Vec<u16> = extras.encode_utf16().collect();
+        let none = PCWSTR::null();
+        unsafe {
+            let session = InternetHandle::new(WinHttpOpen(
+                w!("AlderFlow-Updater"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, none, none, 0,
+            ))?;
+            WinHttpSetTimeouts(session.0, 5000, 8000, 10000, 15000).map_err(network_error)?;
+            let connection = InternetHandle::new(WinHttpConnect(
+                session.0, &host, INTERNET_DEFAULT_HTTPS_PORT, 0,
+            ))?;
+            let request = InternetHandle::new(WinHttpOpenRequest(
+                connection.0, w!("GET"), &path, none, none, ptr::null(),
+                WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY,
+            ))?;
+            // Follow only release asset redirects ourselves. Never forward credentials.
+            let disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION
+                | WINHTTP_DISABLE_COOKIES;
+            WinHttpSetOption(Some(request.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&disabled.to_ne_bytes()))
+                .map_err(network_error)?;
+            WinHttpSendRequest(request.0, Some(&headers), None, 0, 0, 0).map_err(network_error)?;
+            WinHttpReceiveResponse(request.0, ptr::null_mut()).map_err(network_error)?;
+            let mut status = 0u32;
+            let mut len = size_of::<u32>() as u32;
+            WinHttpQueryHeaders(
+                request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, none,
+                Some(ptr::from_mut(&mut status).cast()), &mut len, ptr::null_mut(),
+            ).map_err(network_error)?;
+            Ok(Self { request, _connection: connection, _session: session, status })
+        }
+    }
+
+    fn require_success(&self) -> Result<(), String> {
+        match self.status {
+            200 => Ok(()),
+            403 | 429 => Err("GitHub 暫時限制存取，請稍後再試。".into()),
+            code => Err(format!("無法取得更新，GitHub 回應 HTTP {code}。")),
+        }
+    }
+
+    fn asset_location(&self) -> Result<Url, String> {
+        let mut location = vec![0u16; 8192];
+        let mut len = size_of_val(location.as_slice()) as u32;
+        unsafe {
+            WinHttpQueryHeaders(
+                self.request.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(),
+                Some(location.as_mut_ptr().cast()), &mut len, ptr::null_mut(),
+            ).map_err(|_| "GitHub 回傳的下載位置無效。")?;
+        }
+        let text = String::from_utf16(&location[..len as usize / 2])
+            .map_err(|_| "無法辨識 GitHub 下載位置。")?;
+        let url = Url::parse(text.trim_end_matches('\0')).map_err(|_| "更新檔轉址無效。")?;
+        if url.scheme() != "https" || url.port_or_known_default() != Some(443)
+            || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some()
+            || !matches!(url.host_str(), Some("release-assets.githubusercontent.com"
+                | "objects.githubusercontent.com" | "github-releases.githubusercontent.com"))
+        {
+            return Err("更新檔轉址不屬於允許的 GitHub 下載站台。".into());
+        }
+        Ok(url)
+    }
+
+    fn read(
+        &self, limit: u64, deadline: Instant,
+        mut consume: impl FnMut(&[u8], u64) -> Result<(), String>,
+    ) -> Result<u64, String> {
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut total = 0;
+        loop {
+            if Instant::now() >= deadline {
+                return Err("下載逾時，請稍後再試。".into());
+            }
+            let mut count = 0u32;
+            unsafe {
+                WinHttpReadData(
+                    self.request.0, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut count,
+                ).map_err(network_error)?;
+            }
+            if count == 0 {
+                return Ok(total);
+            }
+            total += u64::from(count);
+            if total > limit {
+                return Err("伺服器傳回的資料超過預期大小，已停止更新。".into());
+            }
+            consume(&buffer[..count as usize], total)?;
+        }
+    }
+}

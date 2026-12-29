@@ -33,6 +33,9 @@ impl Browser {
         if self.menu_busy && matches!(self.dialog, Some(Modal::Settings)) {
             return;
         }
+        if matches!(self.dialog, Some(Modal::Settings)) {
+            self.settings.update.cancel();
+        }
         if self.space.return_preview && matches!(self.dialog, Some(Modal::Preview(_))) {
             self.space.return_preview = false;
             self.dialog = None;

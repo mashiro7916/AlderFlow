@@ -82,6 +82,22 @@ fn status(code: WIN32_ERROR, path: &str) -> Result<()> {
     Err(format!(r"無法存取 HKCU\{path}（{error}）"))
 }
 
+// Update only the uninstall entry belonging to this installed core.
+pub(crate) fn record_version(exe: &std::path::Path) {
+    const INSTALL: &str = r"Software\AlderFlow\Install";
+    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AlderFlow";
+    let Some(root) = exe.parent().and_then(|app| app.parent()) else { return };
+    let matches = |key: &str, name: &str, path: &std::path::Path| {
+        Key::get(key, name).ok().flatten().and_then(|v| v.text())
+            .is_some_and(|s| path.as_os_str().eq_ignore_ascii_case(std::ffi::OsStr::new(&s)))
+    };
+    if matches(INSTALL, "Launcher", &root.join("AlderFlow.exe"))
+        && matches(UNINSTALL, "InstallLocation", root)
+    {
+        let _ = Key::put(UNINSTALL, "DisplayVersion", Some(&Value::string(env!("CARGO_PKG_VERSION"))));
+    }
+}
+
 struct Key(HKEY);
 
 impl Drop for Key {

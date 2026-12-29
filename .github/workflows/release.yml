@@ -1,0 +1,78 @@
+name: Release AlderFlow for Windows
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.event.deleted == false
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Match the release tag to Cargo.toml
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+            throw 'A stable release tag must use vX.Y.Z.'
+          }
+          $manifest = cargo metadata --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to read Cargo.toml.' }
+          $package = ($manifest | ConvertFrom-Json).packages | Where-Object name -eq 'alderflow'
+          $version = $package.version
+          if ($tag -cne "v$version") { throw 'Release tag and Cargo.toml version differ.' }
+
+          # A version-only bump can leave the local package stale in Cargo.lock.
+          # Update just this entry in the runner workspace and keep dependencies locked.
+          $lock = Join-Path $env:GITHUB_WORKSPACE 'Cargo.lock'
+          $text = [IO.File]::ReadAllText($lock)
+          $entry = [regex]'(?m)(^\[\[package\]\]\r?\nname = "alderflow"\r?\nversion = ")[^"\r\n]+(")'
+          if ($entry.Matches($text).Count -ne 1) { throw 'Missing or ambiguous AlderFlow entry in Cargo.lock.' }
+          [IO.File]::WriteAllText($lock, $entry.Replace($text, ('${1}' + $version + '${2}')))
+
+      - name: Build and package Windows x64
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust MSVC toolchain unavailable.' }
+          cargo build --release --locked --target-dir target
+          if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
+          & .\distribution\package.ps1 -BaseDir $env:GITHUB_WORKSPACE
+          Copy-Item -LiteralPath .\target\release\alderflow.exe -Destination .\發佈版\AlderFlow-Update-x64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alderflow-windows-x64
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            發佈版/AlderFlow-Update-x64.exe
+            發佈版/AlderFlow-Setup-x64.exe
+            發佈版/AlderFlow-Portable-x64.zip
+
+  publish:
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: alderflow-windows-x64
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @('AlderFlow-Update-x64.exe', 'AlderFlow-Setup-x64.exe', 'AlderFlow-Portable-x64.zip')
+          gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "AlderFlow $env:GITHUB_REF_NAME" @assets

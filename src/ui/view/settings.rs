@@ -250,6 +250,7 @@ impl Browser {
             } else {
                 (Windows, "\u{e782}", "Windows 整合")
             },
+            (Version, "\u{e895}", "版本"),
         ] {
             let selected = page == target;
             let color = if selected { TEAL } else { SECONDARY };
@@ -282,8 +283,18 @@ impl Browser {
                 Tabs => self.tab_preferences(cx),
                 Browsing => self.browsing_preferences(cx),
                 Windows => self.portable_preferences(cx),
+                Version => self.version_preferences(cx),
             };
-            let footer = if pending {
+            let footer = if page == Version && self.settings.update.downloading() {
+                modal_footer()
+                    .child(minor("離開這一頁會取消下載").flex_1().min_w_0())
+                    .child(modal_action("update-cancel", None)
+                        .child("取消下載")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.update.cancel();
+                            cx.notify();
+                        })))
+            } else if pending {
                 modal_footer()
                     .child(minor("Windows 整合尚未套用").min_w_0().flex_1())
                     .child(modal_action("settings-discard", None)
@@ -292,6 +303,12 @@ impl Browser {
                     .child(modal_action("settings-review", Some(TEAL))
                         .child("回到 Windows 整合")
                         .on_click(cx.listener(|this, _, _, cx| this.settings_page(Windows, cx))))
+            } else if page == Version {
+                modal_footer()
+                    .child(minor("更新來源　GitHub · mashiro7916/alderfiles").flex_1().min_w_0())
+                    .child(modal_action("version-close", None)
+                        .child("關閉")
+                        .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
             } else {
                 modal_footer()
                     .child(minor(if self.settings.notice.is_empty() {
