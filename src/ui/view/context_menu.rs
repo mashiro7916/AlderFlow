@@ -1,0 +1,155 @@
+use super::*;
+
+impl Browser {
+    pub(super) fn popup(&self, at: Point<Pixels>, bounds: Size<Pixels>, cx: &Cx) -> Div {
+        use Cmd::*;
+        let in_archive = self.tab().archive.is_some();
+        let context = self.menu.as_ref().filter(|_| !self.more_open);
+        // Group by intent. Only show groups that apply to this location.
+        let groups: &[&[Cmd]] = if context.is_some_and(|menu| menu.breadcrumb) {
+            &[&[FolderTree]]
+        } else if self.more_open {
+            &[
+                &[Hidden, Pin, Swap, OtherHere],
+                &[FullPath, Compress, Extract, QueryLocks],
+                &[Explorer],
+            ]
+        } else if in_archive && self.tab().selected.is_empty() {
+            &[&[FolderTree, Extract], &[SelectAll, Reload]]
+        } else if in_archive {
+            &[
+                &[Open, FolderTree, NewFromSelection, Preview],
+                &[Extract, ToOther],
+                &[FullPath, SelectAll],
+            ]
+        } else if self.tab().selected.is_empty() {
+            &[
+                &[New, Paste, ShowBasket],
+                &[FolderTree, Search, SelectAll, Pin, OtherHere],
+                &[Reload, Explorer],
+            ]
+        } else {
+            &[
+                &[Open, FolderTree, NewFromSelection, Parent, Preview],
+                &[Cut, Copy, FullPath, Collect, ToOther, MoveOther],
+                &[Compress, Extract, QueryLocks],
+                &[Rename, Delete, Properties],
+            ]
+        };
+        let visible = |c: &Cmd| match c {
+            FolderTree => context.is_some_and(|menu| menu.folder.is_some()),
+            Swap | OtherHere | ToOther | MoveOther => !self.single,
+            Extract | QueryLocks | NewFromSelection => self.can(*c),
+            _ => true,
+        };
+        let groups: Vec<Vec<_>> = groups
+            .iter()
+            .map(|g| g.iter().copied().filter(visible).collect::<Vec<_>>())
+            .filter(|g| !g.is_empty())
+            .collect();
+        let rows = groups.iter().map(Vec::len).sum::<usize>().max(1) as f32;
+        let available = f32::from(bounds.height) - 16.;
+        let chrome = 14. + groups.len().saturating_sub(1) as f32 * 9.;
+        let row_h = ((available - chrome) / rows).floor().clamp(26., 32.);
+        let height = (rows * row_h + chrome).min(available);
+        let left = at.x.min(bounds.width - px(COMMAND_MENU_W + 8.)).max(px(8.));
+        let top = at.y.min(bounds.height - px(height + 8.)).max(px(8.));
+        let mut popup = div()
+            .id("context-menu")
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(px(COMMAND_MENU_W))
+            .max_h(px(available))
+            .overflow_y_scroll()
+            .p(px(6.))
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(PAPER))
+            .shadow_md()
+            .occlude();
+        for (group, cmds) in groups.into_iter().enumerate() {
+            if group > 0 {
+                popup = popup.child(div().h(px(1.)).my_1().mx_2().bg(rgb(BORDER)));
+            }
+            for cmd in cmds {
+                let (symbol, label, key) = desc(cmd);
+                let enabled = self.can(cmd);
+                let col = if !enabled {
+                    DIM
+                } else if cmd == Delete {
+                    RED
+                } else {
+                    INK
+                };
+                let label = if cmd == Hidden && self.hidden {
+                    "不顯示隱藏項目"
+                } else if cmd == Hidden {
+                    "顯示隱藏項目"
+                } else if in_archive && cmd == ToOther {
+                    if self.active == 0 {
+                        "解壓縮至右欄"
+                    } else {
+                        "解壓縮至左欄"
+                    }
+                } else if cmd == ToOther {
+                    if self.active == 0 {
+                        "複製至右欄"
+                    } else {
+                        "複製至左欄"
+                    }
+                } else if cmd == MoveOther {
+                    if self.active == 0 {
+                        "移至右欄"
+                    } else {
+                        "移至左欄"
+                    }
+                } else if in_archive && cmd == Extract && self.tab().selected.is_empty() {
+                    "全部解壓縮至…"
+                } else if cmd == Pin && self.pins.contains(&self.tab().path) {
+                    "移除收藏"
+                } else if cmd == Rename && self.tab().selected.len() > 1 {
+                    "批次改名"
+                } else {
+                    label
+                };
+                popup = popup.child(
+                    line()
+                        .id(label)
+                        .rounded_md()
+                        .h(px(row_h))
+                        .gap(px(10.))
+                        .px_2()
+                        .text_size(px(13.))
+                        .text_color(rgb(col))
+                        .when(enabled, |d| {
+                            d.cursor_pointer()
+                                .hover(|d| {
+                                    d.bg(rgb(if cmd == Delete { DANGER_WASH } else { HOVER }))
+                                })
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    cx.stop_propagation();
+                                    this.act(cmd, w, cx)
+                                }))
+                        })
+                        .child(icon(symbol, if enabled { col } else { DISABLED }, 14.))
+                        .child(div().min_w_0().flex_1().truncate().child(label))
+                        .when(!key.is_empty(), |d| {
+                            d.child(minor(key).font_family("Segoe UI").flex_shrink_0())
+                        }),
+                );
+            }
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                this.more_open = false;
+                cx.notify()
+            }))
+            .child(popup.on_any_mouse_down(|_, _, cx| cx.stop_propagation()))
+    }
+}

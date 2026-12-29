@@ -1,0 +1,497 @@
+//! One local message window per installation and Windows logon session.
+//! Only navigation requests cross processes. Changes to integration settings
+//! go through the user's explicit Apply/Restore action, never through IPC.
+use super::{Event, Options, Request, reg};
+use std::{
+    cell::Cell,
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW, Threading::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::{HSTRING, PCWSTR, PWSTR, w},
+};
+
+const TRAY: u32 = WM_APP + 201;
+const RELOAD: u32 = WM_APP + 202;
+const STOP: u32 = WM_APP + 203;
+const TOKEN: usize = 0x41463135;
+const KEY: i32 = 1515;
+static SEND: OnceLock<async_channel::Sender<Event>> = OnceLock::new();
+static BROKER: AtomicIsize = AtomicIsize::new(0);
+static RESIDENT: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static SHELL_RESTART:Cell<u32>=const { Cell::new(0) };
+    static E_HANDLED:Cell<bool>=const { Cell::new(false) };
+}
+
+fn instance() -> String {
+    let path = std::env::current_exe().unwrap_or_default();
+    let id = crc32fast::hash(path.to_string_lossy().to_lowercase().as_bytes());
+    format!("AlderFlow.Shell.15.{id:08x}")
+}
+fn send(event: Event) -> bool {
+    SEND.get().is_some_and(|tx| tx.try_send(event).is_ok())
+}
+pub fn resident() -> bool {
+    RESIDENT.load(Ordering::Acquire)
+}
+fn other() -> Option<HWND> {
+    unsafe { FindWindowW(&HSTRING::from(instance()), PCWSTR::null()).ok() }
+}
+pub fn signal_reload() {
+    if let Some(window) = other() {
+        unsafe {
+            let _ = PostMessageW(Some(window), RELOAD, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+pub fn changed(next: &Options) {
+    RESIDENT.store(next.resident(), Ordering::Release);
+    let ptr = BROKER.load(Ordering::Acquire);
+    if ptr != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(ptr as _)), RELOAD, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn same_exe(hwnd: HWND) -> Option<u32> {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut text = vec![0u16; 32768];
+        let mut n = text.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(text.as_mut_ptr()),
+            &mut n,
+        )
+        .is_ok();
+        let _ = CloseHandle(process);
+        let path = PathBuf::from(OsString::from_wide(&text[..n as usize]));
+        (ok && path
+            .as_os_str()
+            .eq_ignore_ascii_case(std::env::current_exe().ok()?.as_os_str()))
+        .then_some(pid)
+    }
+}
+fn deliver(window: HWND, request: &Request) -> Result<(), String> {
+    let pid = same_exe(window).ok_or("無法識別已開啟的 AlderFlow 視窗。")?;
+    unsafe {
+        let sender = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = AllowSetForegroundWindow(pid);
+        let packet = request.pack();
+        let copy = COPYDATASTRUCT {
+            dwData: TOKEN,
+            cbData: packet.len() as u32,
+            lpData: packet.as_ptr() as _,
+        };
+        let mut accepted = 0;
+        let sent = SendMessageTimeoutW(
+            window,
+            WM_COPYDATA,
+            WPARAM(sender.0 as usize),
+            LPARAM(&copy as *const _ as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            3000,
+            Some(&mut accepted),
+        );
+        let _ = DestroyWindow(sender);
+        if sent.0 == 0 || accepted != 1 {
+            return Err("AlderFlow 未回應，請稍後再試。".into());
+        }
+    }
+    Ok(())
+}
+
+pub struct Guard {
+    worker: Option<thread::JoinHandle<()>>,
+    lock: HANDLE,
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        unsafe {
+            let id = BROKER.swap(0, Ordering::AcqRel);
+            if id != 0 {
+                let _ = PostMessageW(Some(HWND(id as _)), STOP, WPARAM(0), LPARAM(0));
+            }
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+            let _ = CloseHandle(self.lock);
+        }
+    }
+}
+
+pub fn connect(
+    first: Option<Request>,
+) -> Result<Option<(Guard, async_channel::Receiver<Event>)>, String> {
+    let name = HSTRING::from(format!("Local\\{}", instance()));
+    let lock = unsafe { CreateMutexW(None, false, &name) }.map_err(|e| e.to_string())?;
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = CloseHandle(lock);
+        }
+        for _ in 0..80 {
+            if let Some(previous) = other() {
+                if let Some(req) = first.as_ref() {
+                    deliver(previous, req)?;
+                } else {
+                    signal_reload();
+                }
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        return Err("另一個 AlderFlow 正在啟動或關閉，請稍後再試。".into());
+    }
+    let (tx, rx) = async_channel::bounded(128);
+    let _ = SEND.set(tx);
+    if let Some(req) = first {
+        send(Event::Open(req, None));
+    }
+    let (ready, done) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        let result = worker_window();
+        match result {
+            Ok(hwnd) => {
+                BROKER.store(hwnd.0 as isize, Ordering::Release);
+                let mut state = Runtime::default();
+                state.reload(hwnd);
+                let _ = ready.send(Ok(()));
+                pump(hwnd, &mut state);
+            }
+            Err(err) => {
+                let _ = ready.send(Err(err));
+            }
+        }
+    });
+    let guard = Guard {
+        worker: Some(worker),
+        lock,
+    };
+    done.recv()
+        .map_err(|_| "Windows 整合未能啟動。".to_string())??;
+    Ok(Some((guard, rx)))
+}
+
+fn worker_window() -> Result<HWND, String> {
+    unsafe {
+        let name = HSTRING::from(instance());
+        let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+        let cls = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: module.into(),
+            lpszClassName: PCWSTR(name.as_ptr()),
+            ..Default::default()
+        };
+        if RegisterClassW(&cls) == 0 {
+            return Err(windows::core::Error::from_thread().to_string());
+        }
+        SHELL_RESTART.set(RegisterWindowMessageW(w!("TaskbarCreated")));
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            &name,
+            w!("AlderFlow"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(module.into()),
+            None,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+fn pump(hwnd: HWND, state: &mut Runtime) {
+    unsafe {
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.hwnd == hwnd && msg.message == STOP {
+                break;
+            }
+            if msg.hwnd == hwnd && msg.message == RELOAD {
+                state.reload(hwnd);
+                send(Event::Reload);
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        state.disable(hwnd);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_COPYDATA if l.0 != 0 && w.0 != 0 => {
+                // Windows marshals WM_COPYDATA before invoking this procedure.
+                let data = &*(l.0 as *const COPYDATASTRUCT);
+                if data.dwData != TOKEN
+                    || data.lpData.is_null()
+                    || data.cbData == 0
+                    || data.cbData > 768 * 1024
+                    || same_exe(HWND(w.0 as _)).is_none()
+                {
+                    return LRESULT(0);
+                }
+                let bytes =
+                    std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
+                let ok = Request::unpack(bytes).is_some_and(|r| send(Event::Open(r, None)));
+                return LRESULT(ok as isize);
+            }
+            WM_HOTKEY if w.0 == KEY as usize => {
+                send(Event::Open(Request::default(), None));
+            }
+            TRAY => match l.0 as u32 {
+                WM_LBUTTONUP => {
+                    send(Event::Open(Request::default(), None));
+                }
+                WM_RBUTTONUP => tray_menu(hwnd),
+                _ => {}
+            },
+            WM_CLOSE => return LRESULT(0),
+            m if m != 0 && m == SHELL_RESTART.get() && resident() => {
+                tray(hwnd, true);
+            }
+            _ => return DefWindowProcW(hwnd, msg, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+fn tray_menu(hwnd: HWND) {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let _ = AppendMenuW(menu, MF_STRING, 1, w!("開啟 AlderFlow"));
+        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Windows 整合設定"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, 3, w!("結束 AlderFlow"));
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            None,
+            hwnd,
+            None,
+        )
+        .0;
+        let _ = DestroyMenu(menu);
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        match cmd {
+            1 | 2 => {
+                send(Event::Open(
+                    Request {
+                        settings: cmd == 2,
+                        ..Default::default()
+                    },
+                    None,
+                ));
+            }
+            3 => {
+                send(Event::Exit);
+            }
+            _ => {}
+        }
+    }
+}
+fn tray(hwnd: HWND, add: bool) -> bool {
+    unsafe {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 15,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: TRAY,
+            ..Default::default()
+        };
+        if !add {
+            return Shell_NotifyIconW(NIM_DELETE, &data).as_bool();
+        }
+        let path = HSTRING::from(std::env::current_exe().unwrap_or_default().as_os_str());
+        let app_icon = ExtractIconW(None, &path, 0);
+        let own = app_icon.0 as usize > 1;
+        data.hIcon = if own {
+            app_icon
+        } else {
+            LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+        };
+        for (dst, c) in data
+            .szTip
+            .iter_mut()
+            .zip("AlderFlow · Windows 整合".encode_utf16())
+        {
+            *dst = c;
+        }
+        let ok = Shell_NotifyIconW(NIM_ADD, &data).as_bool()
+            || Shell_NotifyIconW(NIM_MODIFY, &data).as_bool();
+        if own {
+            let _ = DestroyIcon(app_icon);
+        }
+        ok
+    }
+}
+
+// Request the single shortcut from Windows first. If Explorer has reserved
+// Win+E, filter only E with the Windows modifier on our message thread.
+unsafe extern "system" fn hotkey(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == 0 && l.0 != 0 && (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode == 0x45 {
+            let msg = w.0 as u32;
+            if msg == WM_KEYUP || msg == WM_SYSKEYUP {
+                if E_HANDLED.replace(false) {
+                    return LRESULT(1);
+                }
+            } else if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                if E_HANDLED.get() {
+                    return LRESULT(1);
+                }
+                let down = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
+                if (down(VK_LWIN) || down(VK_RWIN))
+                    && !down(VK_CONTROL)
+                    && !down(VK_SHIFT)
+                    && !down(VK_MENU)
+                    && send(Event::Open(Request::default(), None))
+                {
+                    E_HANDLED.set(true);
+                    return LRESULT(1);
+                }
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
+#[derive(Default)]
+struct Runtime {
+    stop: Option<Arc<AtomicBool>>,
+    hook: Option<HHOOK>,
+    registered: bool,
+    tray: bool,
+}
+impl Runtime {
+    fn disable(&mut self, hwnd: HWND) {
+        if let Some(cancel) = self.stop.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        unsafe {
+            if let Some(h) = self.hook.take() {
+                let _ = UnhookWindowsHookEx(h);
+            }
+            if self.registered {
+                let _ = UnregisterHotKey(Some(hwnd), KEY);
+                self.registered = false;
+            }
+        }
+        E_HANDLED.set(false);
+        if self.tray {
+            tray(hwnd, false);
+            self.tray = false;
+        }
+        RESIDENT.store(false, Ordering::Release);
+    }
+    fn reload(&mut self, hwnd: HWND) {
+        self.disable(hwnd);
+        let options = reg::read();
+        if !options.resident() {
+            return;
+        }
+        RESIDENT.store(true, Ordering::Release);
+        self.tray = tray(hwnd, true);
+        if !self.tray {
+            send(Event::Warning(
+                "目前無法顯示系統匣圖示，請從 AlderFlow 的 Windows 整合設定管理背景功能。".into(),
+            ));
+        }
+        if options.hotkey {
+            unsafe {
+                self.registered =
+                    RegisterHotKey(Some(hwnd), KEY, MOD_WIN | MOD_NOREPEAT, 0x45).is_ok();
+                if !self.registered {
+                    let module = GetModuleHandleW(None).ok().map(Into::into);
+                    match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hotkey), module, 0) {
+                        Ok(h) => self.hook = Some(h),
+                        Err(e) => {
+                            send(Event::Warning(format!(
+                                "無法啟用 Win + E，Windows 保留原有行為。\n{e}"
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        if options.redirect {
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.stop = Some(cancel.clone());
+            thread::spawn(move || {
+                let worker = cancel.clone();
+                let status = super::redirect::watch(cancel.clone(), move |dir, item| {
+                    if worker.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    let (ack, wait) = mpsc::sync_channel(1);
+                    let req = Request {
+                        dir: Some(dir),
+                        item,
+                        ..Default::default()
+                    };
+                    if !send(Event::Open(req, Some(ack))) {
+                        return false;
+                    }
+                    wait.recv_timeout(Duration::from_millis(1150))
+                        .unwrap_or(false)
+                        && !worker.load(Ordering::Acquire)
+                });
+                if let Err(e) = status
+                    && !cancel.load(Ordering::Acquire)
+                {
+                    send(Event::Warning(format!("檔案總管視窗轉交暫停：{e}")));
+                }
+            });
+        }
+    }
+}

@@ -1,0 +1,148 @@
+use super::*;
+
+impl Browser {
+    pub(in crate::ui) fn prompt(&mut self, dialog: Modal, w: &mut Window, cx: &mut Cx) {
+        self.more_open = false;
+        self.jobs_open = false;
+        self.problem.clear();
+        self.detail = None;
+        self.menu = None;
+        let value = match &dialog {
+            Modal::Address(p) => Some(self.panels[*p].tab().path.to_string_lossy().into_owned()),
+            Modal::Search(p) => Some(self.panels[*p].tab().query.clone()),
+            Modal::Rename(path) => Some(title(path)),
+            Modal::Create(_) => Some("新增資料夾".to_owned()),
+            _ => None,
+        };
+        if let Modal::Preview(e) = &dialog {
+            self.preview(e, cx)
+        }
+        self.dialog = Some(dialog);
+        if let Some(text) = value {
+            self.input.update(cx, |field, cx| {
+                field.set(text, cx);
+                field.select_all_text(cx)
+            });
+            self.input.focus_handle(cx).focus(w, cx);
+        } else {
+            self.focus.focus(w, cx)
+        }
+        cx.notify();
+    }
+    pub(in crate::ui) fn dismiss(&mut self, w: &mut Window, cx: &mut Cx) {
+        if self.menu_busy && matches!(self.dialog, Some(Modal::Settings)) {
+            return;
+        }
+        if self.space.return_preview && matches!(self.dialog, Some(Modal::Preview(_))) {
+            self.space.return_preview = false;
+            self.dialog = None;
+        } else if matches!(self.dialog, Some(Modal::ClearHistory)) {
+            self.timeline_scroll = UniformListScrollHandle::new();
+            self.dialog = Some(Modal::Timeline {
+                selected: None,
+                confirm: false,
+            });
+        } else {
+            self.dialog = None;
+        }
+        self.detail = None;
+        self.problem.clear();
+        self.menu = None;
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+    fn enqueue(&mut self, job: Job) {
+        self.start_job(Work::Shell(job))
+    }
+    pub(in crate::ui) fn submit(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(dialog) = self.dialog.clone() else {
+            return;
+        };
+        let v = self.input.read(cx).value();
+        if matches!(dialog, Modal::Create(_) | Modal::Rename(_)) {
+            if let Err(e) = model::validate_name(&v) {
+                self.problem = e;
+                cx.notify();
+                return;
+            }
+        }
+        match dialog {
+            Modal::Timeline { selected, confirm } => {
+                if let (Some(id), true) = (selected, confirm) {
+                    if self.pending == 0
+                        && self
+                            .timeline
+                            .iter()
+                            .any(|r| r.id == id && r.counts.eligible > 0)
+                    {
+                        self.start_job(Work::Undo(id));
+                    }
+                    self.dialog = Some(Modal::Timeline {
+                        selected,
+                        confirm: false,
+                    });
+                    cx.notify();
+                }
+                return;
+            }
+            Modal::ClearHistory => {
+                if self.timeline_ready && self.pending == 0 && !self.timeline.is_empty() {
+                    self.start_job(Work::ClearHistory);
+                }
+            }
+            Modal::Settings | Modal::Basket(_) | Modal::Locks | Modal::FolderTree(_) => return,
+            Modal::Extract(request) => self.start_job(Work::Extract(request)),
+            Modal::Zip(items, dir) => self.start_job(Work::Archive(items, dir)),
+            Modal::Address(p) => {
+                let raw = v.trim().trim_matches('"');
+                if raw.is_empty() {
+                    self.problem = "請輸入資料夾路徑".into();
+                    cx.notify();
+                    return;
+                }
+                let path = if raw == "~" {
+                    std::env::var_os("USERPROFILE")
+                        .map(PathBuf::from)
+                        .unwrap_or_default()
+                } else if raw.len() == 2 && raw.ends_with(':') {
+                    PathBuf::from(format!("{raw}\\"))
+                } else {
+                    self.panels[p].tab().path.join(raw)
+                };
+                match std::path::absolute(&path) {
+                    Ok(path) => self.navigate(p, path, cx),
+                    Err(e) => {
+                        self.problem = e.to_string();
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            Modal::Search(p) => {
+                let t = self.panels[p].tab_mut();
+                t.query = v.trim().to_owned();
+                t.reset();
+                self.load(p, cx)
+            }
+            Modal::Rename(path) => {
+                if path.file_name().is_some_and(|n| n != v.as_str()) {
+                    self.enqueue(Job::Rename(path, v))
+                }
+            }
+            Modal::Create(path) => self.enqueue(Job::NewFolder(path, v)),
+            Modal::Recycle(paths) => self.enqueue(Job::Recycle(paths)),
+            Modal::Preview(e) => {
+                if e.dir {
+                    self.navigate(self.active, e.path, cx)
+                } else if self.tab().archive.is_some() && !self.space.return_preview {
+                    self.dismiss(w, cx);
+                    self.choose_extraction(Some(e.path), cx);
+                    return;
+                } else if let Err(e) = shell::open(&e.path) {
+                    self.error(e)
+                }
+            }
+        }
+        self.dismiss(w, cx)
+    }
+}

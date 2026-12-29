@@ -1,0 +1,44 @@
+[package]
+name = "alderflow"
+version = "0.15.0"
+edition = "2024"
+publish = false
+
+[features]
+# Build with --features duplicate-analysis to restore the comparison workspace.
+duplicate-analysis = []
+
+[dependencies]
+anyhow = "1"
+regex = "=1.13.2"
+rayon = "=1.12.0"
+gpui = "=0.3.0"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }
+url = "2"
+flate2 = "=1.1.11"
+crc32fast = "=1.5.6"
+gpui_platform = "=0.3.0"
+serde = { version="1", features=["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+async-channel = "2"
+raw-window-handle = "=0.6.2"
+windows-core = "=0.62.2"
+windows = { version = "=0.62.2", features = [
+  "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D_Fxc",
+  "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+  "Win32_Graphics_Imaging", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Security_Cryptography",
+  "Win32_Foundation", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_RestartManager", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell",
+  "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange",
+  "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_Graphics_Gdi",
+  "Win32_System_SystemServices", "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_Registry",
+  "Win32_System_Threading", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse"
+] }
+
+[profile.release]
+opt-level = 2
+debug = false
+strip = "debuginfo"
+
+[build-dependencies]
+embed-resource = "=3.0.12"

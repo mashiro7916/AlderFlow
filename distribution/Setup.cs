@@ -1,0 +1,315 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyCompany("AlderFlow")]
+[assembly: AssemblyProduct("AlderFlow")]
+[assembly: AssemblyVersion("0.15.0.0")]
+[assembly: AssemblyFileVersion("0.15.0.0")]
+
+internal static partial class Setup
+{
+    const string InstallKey = @"Software\AlderFlow\Install";
+    const string RemoveKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AlderFlow";
+    const string IntegrationKey = @"Software\AlderFlow\ShellIntegration";
+    const string Download = "https://aka.ms/vc14/vc_redist.x64.exe";
+    const string OwnerTag = "AlderFlow.Windows.x64.1";
+    const string App = @"app\AlderFlow.exe";
+    const string Marker = @"app\installed.flag";
+    const string Entry = "AlderFlow.exe";
+    const string Remove = "Uninstall.exe";
+    static readonly string Desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AlderFlow.lnk");
+    static readonly string Start = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AlderFlow.lnk");
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr LoadLibraryExW(string fileName, IntPtr hFile, uint flags);
+    [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+    static bool Runtime()
+    {
+        bool first = true;
+        while (true) {
+            var h = LoadLibraryExW("VCRUNTIME140.dll", IntPtr.Zero, 0x800);
+            if (h != IntPtr.Zero) { FreeLibrary(h); return true; }
+            if (first) {
+                if (MessageBox.Show("找不到或無法載入 VCRUNTIME140.dll。\n\n請先安裝或修復 Microsoft Visual C++ Redistributable（x64）。\n要開啟微軟官方下載連結嗎？\n\n" + Download,
+                    "AlderFlow 需要執行階段元件", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+                try { Process.Start(new ProcessStartInfo(Download) { UseShellExecute = true }); }
+                catch { MessageBox.Show("請在瀏覽器開啟微軟官方連結\n" + Download, "AlderFlow"); }
+                first = false;
+            }
+            if (MessageBox.Show("請執行微軟提供的 vc_redist.x64.exe，完成安裝或修復後按「重試」。\n若需要重新開機，請按「取消」，重新開機後再啟動。\n\n" + Download,
+                "AlderFlow 尚未偵測到執行階段元件", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return false;
+        }
+    }
+
+    static string GetValue(string key, string name)
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(key)) return k == null ? null : k.GetValue(name) as string;
+    }
+
+    static bool Same(string a, string b) { return String.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+    static bool Tagged(string folder)
+    {
+        string tag = Path.Combine(folder, Marker);
+        return File.Exists(tag) && File.ReadAllText(tag) == OwnerTag;
+    }
+
+    static string Existing()
+    {
+        string path = GetValue(InstallKey, "Launcher");
+        if (String.IsNullOrEmpty(path) || !Path.IsPathRooted(path) || !Same(Path.GetFileName(path), Entry)) return null;
+        string dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (String.IsNullOrEmpty(dir) || !Tagged(dir)) return null;
+        return dir;
+    }
+
+    static void FreeToChange(string path)
+    {
+        if (!File.Exists(path)) return;
+        try { using (var s = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {} }
+        catch (IOException) { throw new IOException("檔案正在使用中。請先完成檔案工作，關閉 AlderFlow，並從系統匣選「結束 AlderFlow」，再重試。\n\n" + path); }
+    }
+
+    // Only manage shortcuts that resolve to this installation.
+    static void Link(string path, string target, bool create)
+    {
+        if (!create && !File.Exists(path)) return;
+        var type = Type.GetTypeFromProgID("WScript.Shell", true);
+        dynamic shell = Activator.CreateInstance(type);
+        try {
+            dynamic link = shell.CreateShortcut(path);
+            try {
+                if (File.Exists(path) && !Same((string)link.TargetPath, target)) return;
+                if (!create) { File.Delete(path); return; }
+                link.TargetPath = target;
+                link.WorkingDirectory = Path.GetDirectoryName(target);
+                link.IconLocation = target + ",0";
+                link.Description = "AlderFlow";
+                link.Save();
+            } finally { Marshal.FinalReleaseComObject(link); }
+        } finally { Marshal.FinalReleaseComObject(shell); }
+    }
+
+    static void RemoveEmpty(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        try { Directory.Delete(dir, false); } catch (IOException) { }
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        SetProcessDPIAware();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        try {
+#if UNINSTALL
+            if (args.Length == 1 && args[0] == TrustRemove) return ChangeMenuTrust(false);
+            return Uninstall(args);
+#else
+            if (args.Length == 1 && args[0] == TrustAdd) return ChangeMenuTrust(true);
+            if (args.Length == 1 && args[0] == TrustRemove) return ChangeMenuTrust(false);
+            return Install();
+#endif
+        } catch (Exception ex) {
+            MessageBox.Show(ex.Message, "AlderFlow 無法完成操作", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+#if !UNINSTALL
+    static void Extract(string resource, string destination)
+    {
+        using (var bytes = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+        using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+            if (bytes == null) throw new IOException("安裝檔缺少元件，請重新取得完整安裝檔。");
+            using (var stream = new GZipStream(bytes, CompressionMode.Decompress)) stream.CopyTo(output);
+        }
+    }
+
+    static string Destination(string path, string previous)
+    {
+        if (String.IsNullOrWhiteSpace(path) || path.Length < 3 || path[1] != ':' || path[2] != '\\')
+            throw new IOException("請選擇本機磁碟上的完整安裝路徑。");
+        string folder = Path.GetFullPath(path).TrimEnd('\\');
+        if (folder.Length <= 3 || folder.Length > 210 || folder.Contains("\"") ||
+            (previous != null && !Same(folder, previous))) throw new IOException("請選擇可寫入的安裝資料夾，路徑長度請控制在 210 個字元以內。");
+        if (previous == null && Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length != 0)
+            throw new IOException("安裝位置已有其他檔案，請指定空白資料夾或新的子資料夾。\n\n" + folder);
+        if (File.Exists(Path.Combine(folder, @"app\portable.flag")))
+            throw new IOException("這裡已有攜帶版，請選擇其他安裝位置。");
+        foreach (var pathPart in new string[] { folder, Path.Combine(folder,"app") }) {
+            if (Directory.Exists(pathPart) && (File.GetAttributes(pathPart) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("請使用實際資料夾作為安裝位置。");
+        }
+        return folder;
+    }
+
+    static void Register(string folder)
+    {
+        string target = Path.Combine(folder, Entry);
+        using (var key = Registry.CurrentUser.CreateSubKey(RemoveKey)) {
+            key.SetValue("DisplayName", "AlderFlow");
+            key.SetValue("DisplayVersion", "0.15.0");
+            key.SetValue("Publisher", "AlderFlow");
+            key.SetValue("DisplayIcon", "\"" + target + "\",0");
+            key.SetValue("InstallLocation", folder);
+            key.SetValue("UninstallString", "\"" + Path.Combine(folder, Remove) + "\"");
+            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        }
+        using (var key = Registry.CurrentUser.CreateSubKey(InstallKey)) key.SetValue("Launcher", target, RegistryValueKind.String);
+    }
+
+    static void Deploy(string folder, bool existing, string options)
+    {
+        string[] files = { App, Entry, Remove, Marker };
+        foreach (string file in files) FreeToChange(Path.Combine(folder, file));
+        bool newFolder = !Directory.Exists(folder);
+        string temp = Path.Combine(folder, "install-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        int count = 0;
+        bool installed = false;
+        try {
+            Extract("core.gz", Path.Combine(temp, "0"));
+            Extract("entry.gz", Path.Combine(temp, "1"));
+            Extract("remove.gz", Path.Combine(temp, "2"));
+            File.WriteAllText(Path.Combine(temp, "3"), OwnerTag);
+            Directory.CreateDirectory(Path.Combine(folder, "app"));
+            for (int i = 0; i < files.Length; ++i) {
+                string path = Path.Combine(folder, files[i]);
+                if (existing && File.Exists(path)) File.Move(path, Path.Combine(temp, "old" + i));
+                count = i + 1;
+                File.Move(Path.Combine(temp, i.ToString()), path);
+            }
+            Register(folder);
+            // A fresh independent install has no integration work. An update
+            // must still undo this installation's previous settings.
+            if (existing || options != Wizard.Independent || GetValue(IntegrationKey, "Owner") != null)
+                ApplyIntegration(folder, options);
+            installed = true;
+        } catch {
+            for (int i = count - 1; i >= 0; --i) {
+                string path = Path.Combine(folder, files[i]);
+                string old = Path.Combine(temp, "old" + i);
+                if (!File.Exists(Path.Combine(temp, i.ToString()))) File.Delete(path);
+                if (File.Exists(old)) File.Move(old, path);
+            }
+            if (!existing && Same(GetValue(RemoveKey, "InstallLocation"), folder)) {
+                if (Same(GetValue(InstallKey, "Launcher"), Path.Combine(folder, Entry))) {
+                    using (var key = Registry.CurrentUser.OpenSubKey(InstallKey, true))
+                        if (key != null) key.DeleteValue("Launcher", false);
+                }
+                Registry.CurrentUser.DeleteSubKey(RemoveKey, false);
+            }
+            throw;
+        } finally {
+            for (int i = 0; i < files.Length; ++i) {
+                File.Delete(Path.Combine(temp, i.ToString()));
+                if (installed)
+                    File.Delete(Path.Combine(temp, "old" + i));
+            }
+            RemoveEmpty(temp);
+            if (!installed && !existing) {
+                RemoveEmpty(Path.Combine(folder, "app"));
+                if (newFolder) RemoveEmpty(folder);
+            }
+        }
+    }
+
+    static string InitialOptions(string previous)
+    {
+        if (previous == null) return Wizard.Independent;
+        string owner = (GetValue(IntegrationKey, "Owner") ?? "").Trim().Trim('"').Replace('/', '\\');
+        if (owner.StartsWith(@"\\?\", StringComparison.Ordinal)) owner = owner.Substring(4);
+        if (!Same(owner, Path.Combine(previous, Entry)) && !Same(owner, Path.Combine(previous, App)))
+            return Wizard.Independent;
+        string json = GetValue(IntegrationKey, "Options");
+        if (String.IsNullOrEmpty(json)) return Wizard.Independent;
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var opts = serializer.Deserialize<System.Collections.Generic.Dictionary<string, object>>(json);
+        object value;
+        string result = "0";
+        foreach (string key in new [] { "folders", "drives", "context", "hotkey", "startup", "redirect", "select" }) {
+            bool enabled = opts.TryGetValue(key, out value) ? Convert.ToBoolean(value) : key == "select";
+            result += enabled ? "1" : "0";
+        }
+        return result;
+    }
+
+    sealed class IntegrationError : IOException
+    {
+        internal IntegrationError(string message) : base(message) {}
+    }
+
+    static void ApplyIntegration(string folder, string options)
+    {
+        // Use the installed engine's normal integration journal and ownership checks.
+        // The outer launcher deliberately does not wait for ordinary navigation.
+        var info = new ProcessStartInfo(Path.Combine(folder, App), "--setup-apply " + options) {
+            WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardError = true, StandardErrorEncoding = Encoding.UTF8
+        };
+        using (var process = Process.Start(info)) {
+            string message = process.StandardError.ReadToEnd().Trim();
+            process.WaitForExit();
+            if (process.ExitCode != 0) {
+                if (message.Length == 0) message = "主程式結束代碼 " + process.ExitCode;
+                string hint = options == Wizard.Independent ? "" :
+                    "\n\n若要保留原有整合並繼續安裝，請選「獨立使用」。";
+                throw new IntegrationError("無法套用 Windows 整合。\n\n" + message + hint);
+            }
+        }
+    }
+
+    static int Install()
+    {
+        if (!Runtime()) return 2;
+        string previous = Existing();
+        string def = previous ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AlderFlow");
+        using (var wizard = new Wizard(def, previous != null, InitialOptions(previous),
+            previous == null || File.Exists(Desktop), previous == null || File.Exists(Start))) {
+            string folder;
+            while (true) {
+                if (wizard.ShowDialog() != DialogResult.OK) return 2;
+                try {
+                    folder = Destination(wizard.Destination, previous);
+                    Deploy(folder, previous != null, wizard.IntegrationCode);
+                    break;
+                } catch (Exception ex) {
+                    MessageBox.Show(ex.Message, "無法完成安裝", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    wizard.ReturnAfterError(ex is IntegrationError);
+                }
+            }
+            bool menuReady = ConfigureMenu(wizard.IntegrationCode[3] == '1');
+            string target = Path.Combine(folder, Entry);
+            try {
+                Link(Start, target, wizard.StartLink);
+                Link(Desktop, target, wizard.DesktopLink);
+            } catch (Exception ex) {
+                MessageBox.Show("已完成安裝，但無法調整捷徑。\n" + ex.Message + "\n\n" + target, "AlderFlow");
+            }
+            bool background = wizard.IntegrationCode[4] == '1' || wizard.IntegrationCode[6] == '1';
+            if (wizard.Launch || background) {
+                Process.Start(new ProcessStartInfo(target, wizard.Launch ? "" : "--background")
+                    { UseShellExecute = false, WorkingDirectory = folder });
+            }
+            if (!wizard.Launch && menuReady) {
+                string status = background ? "已在系統匣啟動，以便使用背景功能。" : "下次開啟後即可使用這些設定。";
+                MessageBox.Show("AlderFlow 已安裝完成。\n" + folder + "\n\n" + status +
+                    "\n你可以在左下角的「Windows 整合」調整或還原設定。", "AlderFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        return 0;
+    }
+#endif
+}

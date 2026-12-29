@@ -1,0 +1,312 @@
+//! Per-request Shell observations. One sink is bound to each queued top-level
+//! item, so walking a folder cannot turn its children into extra history rows.
+use super::{Job, same_path, shell_error};
+use crate::history::Effect;
+use std::{
+    ffi::OsString,
+    fs,
+    io::ErrorKind,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use windows::{
+    Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{
+            COPYENGINE_S_ALREADY_DONE, COPYENGINE_S_KEEP_BOTH, COPYENGINE_S_MERGE,
+            COPYENGINE_S_USER_IGNORED, IShellItem, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING,
+            SIGDN_FILESYSPATH, TSF_OVERWRITE_EXIST, TSF_RENAME_EXIST,
+        },
+    },
+    core::{Error, HRESULT, PCWSTR},
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    Copy,
+    Move,
+    Recycle,
+    Rename,
+    NewFolder,
+}
+
+pub(super) struct Entry {
+    kind: Kind,
+    source: Option<PathBuf>,
+    expected: Option<PathBuf>,
+    initially_free: bool,
+    directory: bool,
+    seen: Mutex<Observed>,
+}
+
+#[derive(Default)]
+struct Observed {
+    before: Option<PathBuf>,
+    free_before: bool,
+    flags: u32,
+    actual: Option<PathBuf>,
+    completed: bool,
+    failure: Option<String>,
+    unsafe_reason: Option<&'static str>,
+}
+
+pub(super) fn plan(job: &Job) -> Vec<Arc<Entry>> {
+    match job {
+        Job::Copy(paths, to) | Job::Move(paths, to) => {
+            let kind = if matches!(job, Job::Copy(..)) {
+                Kind::Copy
+            } else {
+                Kind::Move
+            };
+            paths
+                .iter()
+                .map(|path| {
+                    Entry::new(
+                        kind,
+                        Some(path.clone()),
+                        path.file_name().map(|name| to.join(name)),
+                    )
+                })
+                .collect()
+        }
+        Job::Recycle(paths) => paths
+            .iter()
+            .map(|path| Entry::new(Kind::Recycle, Some(path.clone()), None))
+            .collect(),
+        Job::Rename(path, name) => vec![Entry::new(
+            Kind::Rename,
+            Some(path.clone()),
+            path.parent().map(|parent| parent.join(name)),
+        )],
+        Job::NewFolder(parent, name) => {
+            vec![Entry::new(Kind::NewFolder, None, Some(parent.join(name)))]
+        }
+    }
+}
+
+fn definitely_free(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
+}
+
+fn display_path(item: &IShellItem, format: SIGDN) -> Option<PathBuf> {
+    let text = unsafe { item.GetDisplayName(format) }.ok()?;
+    if text.is_null() {
+        return None;
+    }
+    let name = unsafe { OsString::from_wide(text.as_wide()) };
+    unsafe { CoTaskMemFree(Some(text.0.cast())) };
+    let path = PathBuf::from(name);
+    path.is_absolute().then_some(path)
+}
+
+fn recycle_path(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Some(bin) = parent.parent().and_then(Path::file_name) else {
+        return false;
+    };
+    bin.eq_ignore_ascii_case(std::ffi::OsStr::new("$Recycle.Bin"))
+        && parent
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().starts_with("S-1-"))
+        && path.file_name().is_some_and(|s| {
+            let bytes = s.as_encoded_bytes();
+            bytes.len() > 2 && bytes[..2].eq_ignore_ascii_case(b"$R")
+        })
+}
+
+fn actual_path(item: &IShellItem, recycle: bool) -> Option<PathBuf> {
+    [SIGDN_FILESYSPATH, SIGDN_DESKTOPABSOLUTEPARSING]
+        .into_iter()
+        .filter_map(|kind| display_path(item, kind))
+        .find(|path| !recycle || recycle_path(path))
+}
+
+fn proposed_name(name: &PCWSTR) -> Option<OsString> {
+    if name.is_null() {
+        return None;
+    }
+    let name = unsafe { OsString::from_wide(name.as_wide()) };
+    let path = Path::new(&name);
+    (path.file_name() == Some(name.as_os_str())).then_some(name)
+}
+
+impl Entry {
+    fn new(kind: Kind, source: Option<PathBuf>, expected: Option<PathBuf>) -> Arc<Self> {
+        let initially_free = expected.as_deref().is_some_and(definitely_free);
+        let directory = source.as_deref().is_some_and(Path::is_dir);
+        Arc::new(Self {
+            kind,
+            source,
+            expected,
+            initially_free,
+            directory,
+            seen: Mutex::new(Observed::default()),
+        })
+    }
+
+    fn belongs(&self, kind: Kind, source: Option<&IShellItem>) -> bool {
+        if self.kind != kind {
+            return false;
+        }
+        // A moved/deleted item may have lost its display name by Post*.
+        // The binding to a single operation still identifies the source.
+        match (
+            &self.source,
+            source.and_then(|s| display_path(s, SIGDN_FILESYSPATH)),
+        ) {
+            (Some(expected), Some(actual)) => same_path(expected, &actual),
+            _ => true,
+        }
+    }
+
+    pub(super) fn pre(&self, kind: Kind, flags: u32, source: Option<&IShellItem>, name: &PCWSTR) {
+        if !self.belongs(kind, source) || kind == Kind::Recycle {
+            return;
+        }
+        let proposed = self
+            .expected
+            .as_ref()
+            .map(|path| match proposed_name(name) {
+                Some(name) => path.with_file_name(name),
+                None => path.clone(),
+            });
+        let free = proposed.as_deref().is_some_and(definitely_free);
+        let mut state = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        state.flags |= flags;
+        state.before = proposed;
+        state.free_before = free;
+    }
+
+    pub(super) fn post(
+        &self,
+        kind: Kind,
+        flags: u32,
+        source: Option<&IShellItem>,
+        hr: HRESULT,
+        created: Option<&IShellItem>,
+    ) {
+        let skipped =
+            hr == COPYENGINE_S_USER_IGNORED || hr == COPYENGINE_S_ALREADY_DONE || hr.0 == 1;
+        if !self.belongs(kind, source) {
+            if hr.is_err() || skipped || hr == COPYENGINE_S_MERGE {
+                self.seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .unsafe_reason = Some("子項目可能只完成部分操作或已合併");
+            }
+            return;
+        }
+        let actual = created.and_then(|item| actual_path(item, kind == Kind::Recycle));
+        let mut state = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        state.flags |= flags;
+        if hr.is_err() || skipped {
+            state.failure = Some(if skipped {
+                "Windows 已略過此項目".into()
+            } else {
+                shell_error(Error::from_hresult(hr))
+            });
+            return;
+        }
+        if state.completed && state.actual != actual {
+            state.unsafe_reason = Some("Windows 回報多個不同的目的地");
+        }
+        state.completed = true;
+        state.actual = actual;
+        if hr == COPYENGINE_S_MERGE || state.flags & TSF_OVERWRITE_EXIST.0 as u32 != 0 {
+            state.unsafe_reason = Some("目的地可能覆寫或合併既有項目");
+        } else if hr.0 != 0 && hr != COPYENGINE_S_KEEP_BOTH {
+            state.unsafe_reason = Some("Windows 回報的完成狀態無法安全復原");
+        } else if hr == COPYENGINE_S_KEEP_BOTH {
+            state.flags |= TSF_RENAME_EXIST.0 as u32;
+        }
+    }
+
+    fn block_reason(&self, state: &Observed, interrupted: bool) -> Option<&'static str> {
+        if state.unsafe_reason.is_some() {
+            return state.unsafe_reason;
+        }
+        if state.failure.is_some() || (interrupted && self.directory && self.kind != Kind::Recycle)
+        {
+            return Some("操作中斷，無法確認資料夾內所有項目的完成狀態");
+        }
+        if self.kind == Kind::Recycle {
+            return state
+                .actual
+                .is_none()
+                .then_some("Windows 未提供回收筒內的實際檔案路徑");
+        }
+        let (Some(actual), Some(expected)) = (&state.actual, &self.expected) else {
+            return Some("Windows 未提供可辨識的目的地");
+        };
+        let parents_match = actual
+            .parent()
+            .zip(expected.parent())
+            .is_some_and(|(a, b)| same_path(a, b));
+        if !parents_match
+            || actual.file_name().is_none()
+            || self
+                .source
+                .as_ref()
+                .is_some_and(|src| same_path(src, actual))
+        {
+            return Some("無法安全辨識來源與目的地");
+        }
+        if same_path(expected, actual) && !self.initially_free {
+            return Some("目的地原已存在或無法確認，可能覆寫或合併");
+        }
+        if state
+            .before
+            .as_ref()
+            .is_some_and(|before| same_path(before, actual))
+        {
+            return (!state.free_before).then_some("操作前目的地已存在或無法確認");
+        }
+        // Shell may only reveal a collision-free duplicate name in PostCopyItem.
+        let duplicate = self.kind == Kind::Copy
+            && self
+                .source
+                .as_ref()
+                .is_some_and(|src| same_path(src, expected));
+        if !same_path(expected, actual)
+            && (duplicate || state.flags & TSF_RENAME_EXIST.0 as u32 != 0)
+        {
+            return None;
+        }
+        Some("無法確認目的地在操作前為空")
+    }
+}
+
+pub(super) fn finish(entries: Vec<Arc<Entry>>, result: &mut Result<String, String>) -> Vec<Effect> {
+    let interrupted = result.is_err();
+    let mut first_error = None;
+    let effects: Vec<Effect> = entries
+        .into_iter()
+        .map(|entry| {
+            let state = entry.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.completed {
+                let reason = state
+                    .failure
+                    .clone()
+                    .or_else(|| result.as_ref().err().cloned())
+                    .unwrap_or_else(|| "Windows 未回報此項目完成，無法確認結果".into());
+                first_error.get_or_insert_with(|| reason.clone());
+                return Effect::failed(entry.source.clone(), entry.expected.clone(), reason);
+            }
+            let effect = Effect::success(entry.source.clone(), state.actual.clone());
+            if let Some(reason) = entry.block_reason(&state, interrupted) {
+                effect.block(reason.into())
+            } else {
+                effect
+            }
+        })
+        .collect();
+    if result.is_ok() {
+        if let Some(error) = first_error {
+            *result = Err(error);
+        }
+    }
+    effects
+}

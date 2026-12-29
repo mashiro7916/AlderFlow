@@ -1,0 +1,378 @@
+use std::{
+    cmp::{Ordering, Reverse},
+    ffi::{OsStr, OsString},
+    fs,
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+    },
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering as AtomicOrdering},
+};
+use windows::{
+    Win32::{
+        Foundation::{FILETIME, SYSTEMTIME},
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, GetDiskFreeSpaceExW, GetDriveTypeW,
+            GetLogicalDrives, GetVolumeInformationW,
+        },
+        System::{
+            Com::CoTaskMemFree,
+            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+        },
+        UI::Shell::{
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+            FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
+            SHGetKnownFolderPath, StrCmpLogicalW,
+        },
+    },
+    core::PCWSTR,
+};
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    pub dir: bool,
+    pub hidden: bool,
+    pub size: u64,
+    pub modified: u64,
+    pub date: String,
+    pub kind: String,
+}
+
+fn wide(value: &OsStr) -> Vec<u16> {
+    value.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+pub(crate) fn local_date(ticks: u64) -> String {
+    if ticks == 0 {
+        return String::new();
+    }
+    let file_time = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // Convert the timestamp at the file's date, including the local daylight-saving rules.
+    unsafe {
+        if FileTimeToSystemTime(&file_time, &mut utc).is_err()
+            || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err()
+        {
+            return String::new();
+        }
+    }
+    format!(
+        "{:04}/{:02}/{:02} {:02}:{:02}",
+        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute,
+    )
+}
+
+pub(crate) fn file_kind(path: &Path, dir: bool) -> String {
+    if dir {
+        return "資料夾".into();
+    }
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "" => "檔案",
+        "exe" => "應用程式",
+        "msi" => "Windows 安裝套件",
+        "dll" => "應用程式擴充元件",
+        "lnk" => "捷徑",
+        "url" => "網際網路捷徑",
+        "txt" => "文字文件",
+        "md" => "Markdown 文件",
+        "pdf" => "PDF 文件",
+        "doc" | "docx" | "docm" => "Word 文件",
+        "xls" | "xlsx" | "xlsm" => "Excel 工作表",
+        "ppt" | "pptx" | "pptm" => "PowerPoint 簡報",
+        "csv" => "CSV 檔案",
+        "jpg" | "jpeg" => "JPEG 圖片",
+        "png" | "webp" | "bmp" | "heic" | "gif" | "ico" | "avif" | "tif" | "tiff" | "svg" => {
+            return format!("{} 圖片", ext.to_ascii_uppercase());
+        }
+        "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "m4v" => {
+            return format!("{} 影片", ext.to_ascii_uppercase());
+        }
+        "mp3" | "aac" | "flac" | "wav" | "ogg" | "m4a" | "wma" => {
+            return format!("{} 音訊", ext.to_ascii_uppercase());
+        }
+        "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "bz2" => {
+            return format!("{} 壓縮檔", ext.to_ascii_uppercase());
+        }
+        "html" | "htm" => "HTML 文件",
+        "rs" => "Rust 原始碼",
+        "py" => "Python 指令碼",
+        "ps1" => "PowerShell 指令碼",
+        "bat" | "cmd" => "Windows 批次檔",
+        _ => return format!("{} 檔案", ext.to_uppercase()),
+    }
+    .into()
+}
+
+pub fn scan(
+    dir: &Path,
+    hidden: bool,
+    query: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<Entry>, String> {
+    const SEARCH_LIMIT: usize = 10_000;
+    let query = query.to_lowercase();
+    let recursive = !query.is_empty();
+    let mut pending = vec![dir.to_path_buf()];
+    let mut result = Vec::new();
+
+    while let Some(current) = pending.pop() {
+        if cancel.load(AtomicOrdering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        let children = match fs::read_dir(&current) {
+            Ok(children) => children,
+            Err(err) if current == dir => {
+                return Err(format!("無法開啟「{}」：{err}", dir.display()));
+            }
+            // A protected subtree should not hide results from accessible siblings.
+            Err(_) => continue,
+        };
+        for child in children {
+            if cancel.load(AtomicOrdering::Relaxed) {
+                return Ok(Vec::new());
+            }
+            let Ok(child) = child else { continue };
+            // DirEntry::metadata does not follow links. Windows treats directory
+            // junctions and symlinks as name-surrogate reparse points.
+            let Ok(meta) = child.metadata() else { continue };
+            let attrs = meta.file_attributes();
+            let is_hidden = attrs & FILE_ATTRIBUTE_HIDDEN.0 != 0;
+            if (!hidden && is_hidden) || (recursive && meta.file_type().is_symlink()) {
+                continue;
+            }
+            let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+            if recursive && is_dir {
+                pending.push(child.path());
+            }
+            let name = child.file_name().to_string_lossy().into_owned();
+            if recursive && !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            // Never reconstruct a filesystem path from the lossy display name.
+            let path = child.path();
+            let modified = meta.last_write_time();
+            result.push(Entry {
+                kind: file_kind(&path, is_dir),
+                path,
+                name,
+                dir: is_dir,
+                hidden: is_hidden,
+                size: if is_dir { 0 } else { meta.file_size() },
+                modified,
+                date: local_date(modified),
+            });
+            if recursive && result.len() == SEARCH_LIMIT {
+                return Ok(result);
+            }
+        }
+    }
+    Ok(result)
+}
+
+// Cache UTF-16 names once per sort, instead of allocating in every comparison.
+#[derive(Eq, PartialEq)]
+struct LogicalName(Vec<u16>);
+
+impl Ord for LogicalName {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Both buffers have a trailing NUL and remain alive throughout the call.
+        let order = unsafe { StrCmpLogicalW(PCWSTR(self.0.as_ptr()), PCWSTR(other.0.as_ptr())) };
+        order.cmp(&0).then_with(|| self.0.cmp(&other.0))
+    }
+}
+
+impl PartialOrd for LogicalName {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+pub fn sort(items: &mut [Entry], column: usize, descending: bool) {
+    let key = |item: &Entry| {
+        let number = match column {
+            1 => item.size,
+            2 => item.modified,
+            _ => 0,
+        };
+        let kind = if column == 3 {
+            item.kind.to_lowercase()
+        } else {
+            String::new()
+        };
+        let name = item
+            .path
+            .file_name()
+            .unwrap_or_else(|| OsStr::new(&item.name));
+        (number, kind, LogicalName(wide(name)))
+    };
+    // Reverse only the column key. Folders remain first in both directions.
+    if descending {
+        items.sort_by_cached_key(|item| (!item.dir, Reverse(key(item))));
+    } else {
+        items.sort_by_cached_key(|item| (!item.dir, key(item)));
+    }
+}
+
+/// Read just one branch. Do not allocate display metadata for files, or walk links recursively.
+pub fn child_directories(
+    dir: &Path,
+    hidden: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>, String> {
+    let mut paths = Vec::new();
+    let children = fs::read_dir(dir).map_err(|err| err.to_string())?;
+    for child in children {
+        if cancel.load(AtomicOrdering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        let child = child.map_err(|err| err.to_string())?;
+        let Ok(meta) = child.metadata() else { continue };
+        let attrs = meta.file_attributes();
+        if attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0
+            && (hidden || attrs & FILE_ATTRIBUTE_HIDDEN.0 == 0)
+        {
+            paths.push(child.path());
+        }
+    }
+    paths.sort_by_cached_key(|path| LogicalName(wide(path.file_name().unwrap_or_default())));
+    Ok(paths)
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let units = ["KB", "MB", "GB", "TB", "PB", "EB"];
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < units.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", units[unit])
+}
+
+pub fn places() -> Vec<(String, PathBuf)> {
+    [
+        ("使用者主目錄", FOLDERID_Profile),
+        ("桌面", FOLDERID_Desktop),
+        ("下載", FOLDERID_Downloads),
+        ("文件", FOLDERID_Documents),
+        ("圖片", FOLDERID_Pictures),
+        ("音樂", FOLDERID_Music),
+        ("影片", FOLDERID_Videos),
+    ]
+    .into_iter()
+    .filter_map(|(label, id)| {
+        // Ask the shell for the current redirected path, including OneDrive.
+        let raw = unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None) }.ok()?;
+        let path = unsafe {
+            let owned = OsString::from_wide(raw.as_wide());
+            CoTaskMemFree(Some(raw.0.cast()));
+            PathBuf::from(owned)
+        };
+        Some((label.into(), path))
+    })
+    .collect()
+}
+
+pub fn drives() -> Vec<(String, PathBuf)> {
+    let mask = unsafe { GetLogicalDrives() };
+    (b'A'..=b'Z')
+        .filter(|letter| mask & (1u32 << (*letter - b'A')) != 0)
+        .map(|letter| {
+            let letter = letter as char;
+            let path = PathBuf::from(format!("{letter}:\\"));
+            let root = wide(path.as_os_str());
+            let ptr = PCWSTR(root.as_ptr());
+            // Only probe labels on fixed drives. Removable and network volumes
+            // may be offline or require a media prompt.
+            let label = match unsafe { GetDriveTypeW(ptr) } {
+                2 => "卸除式磁碟".to_owned(),
+                3 => {
+                    let mut buffer = [0u16; 261];
+                    let status = unsafe {
+                        GetVolumeInformationW(ptr, Some(&mut buffer), None, None, None, None)
+                    };
+                    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                    if status.is_ok() && len > 0 {
+                        String::from_utf16_lossy(&buffer[..len])
+                    } else {
+                        "本機磁碟".to_owned()
+                    }
+                }
+                4 => "網路磁碟機".to_owned(),
+                5 => "光碟機".to_owned(),
+                6 => "記憶體磁碟".to_owned(),
+                _ => "磁碟機".to_owned(),
+            };
+            (format!("{label} ({letter}:)"), path)
+        })
+        .collect()
+}
+
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    // UNC share roots require a trailing separator.
+    let mut dir = path.to_path_buf();
+    dir.push("");
+    let path = wide(dir.as_os_str());
+    let mut available = 0;
+    let mut total = 0;
+    unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR(path.as_ptr()),
+            Some(&mut available),
+            Some(&mut total),
+            None,
+        )
+    }
+    .ok()?;
+    Some((available, total))
+}
+
+pub fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() || matches!(name, "." | "..") {
+        return Err("請輸入有效的名稱".into());
+    }
+    if name.encode_utf16().count() > 255 {
+        return Err("名稱不可超過 255 個 UTF-16 字元單位".into());
+    }
+    if name.chars().any(|c| c < ' ' || r#"<>:"/\|?*"#.contains(c)) {
+        return Err("名稱不可包含控制字元或以下符號：< > : \" / \\ | ? *".into());
+    }
+    if name.ends_with([' ', '.']) {
+        return Err("名稱不能以空格或句點結尾".into());
+    }
+    // Windows reserves device names even when followed by an extension.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let device_number = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || matches!(
+        device_number,
+        Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+    ) {
+        return Err("這是 Windows 保留的裝置名稱".into());
+    }
+    Ok(())
+}
