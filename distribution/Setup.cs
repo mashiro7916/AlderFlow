@@ -10,8 +10,6 @@ using Microsoft.Win32;
 
 [assembly: AssemblyCompany("AlderFlow")]
 [assembly: AssemblyProduct("AlderFlow")]
-[assembly: AssemblyVersion("0.15.0.0")]
-[assembly: AssemblyFileVersion("0.15.0.0")]
 
 internal static partial class Setup
 {
@@ -159,7 +157,7 @@ internal static partial class Setup
         string target = Path.Combine(folder, Entry);
         using (var key = Registry.CurrentUser.CreateSubKey(RemoveKey)) {
             key.SetValue("DisplayName", "AlderFlow");
-            key.SetValue("DisplayVersion", "0.15.0");
+            key.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
             key.SetValue("Publisher", "AlderFlow");
             key.SetValue("DisplayIcon", "\"" + target + "\",0");
             key.SetValue("InstallLocation", folder);

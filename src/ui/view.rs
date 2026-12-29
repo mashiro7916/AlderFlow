@@ -2,6 +2,7 @@ mod basket_view;
 mod history_view;
 mod integration_view;
 mod settings;
+pub(super) mod version;
 mod jobs_view;
 mod rename_view;
 use super::theme::{

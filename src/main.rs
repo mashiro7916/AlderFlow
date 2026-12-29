@@ -8,8 +8,11 @@ mod shell;
 mod space;
 mod storage;
 mod ui;
+mod update;
 mod video_decode;
 
 fn main() {
-    integration::main_entry();
+    if !update::handle_startup() {
+        integration::main_entry();
+    }
 }
