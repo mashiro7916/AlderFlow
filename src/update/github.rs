@@ -56,34 +56,118 @@ struct Asset {
     digest: Option<String>,
 }
 
-fn stable_version(raw: &str) -> Result<Version, String> {
-    Version::parse(raw)
-        .ok()
-        .filter(|v| v.pre.is_empty() && v.build.is_empty() && v.to_string() == raw)
-        .ok_or_else(|| "發行版本號格式不正確，應為 v主版號.次版號.修訂號。".into())
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Channel {
+    Stable,
+    Develop,
 }
 
-pub(crate) fn check() -> Result<Check, String> {
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let latest_url = Url::parse(&format!("{RELEASES}/latest")).expect("fixed GitHub API URL");
-    let response = Response::get(&latest_url, true)?;
+impl Default for Channel {
+    fn default() -> Self {
+        Self::installed()
+    }
+}
+
+impl Channel {
+    pub(crate) fn installed() -> Self {
+        if env!("CARGO_PKG_VERSION_PRE").starts_with("dev.") {
+            Self::Develop
+        } else {
+            Self::Stable
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "穩定版",
+            Self::Develop => "開發版",
+        }
+    }
+
+    fn version(self, release: &Metadata) -> Option<Version> {
+        if release.draft || release.prerelease != (self == Self::Develop) {
+            return None;
+        }
+        let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+        if !version.build.is_empty() {
+            return None;
+        }
+        match self {
+            Self::Stable if version.pre.is_empty() => Some(version),
+            Self::Develop => {
+                // Only the CI's vX.Y.Z-dev.N series, never unrelated betas or RCs.
+                let number = version.pre.as_str().strip_prefix("dev.")?;
+                if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                Some(version)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn metadata<T: serde::de::DeserializeOwned>(
+    suffix: &str, deadline: Instant,
+) -> Result<Option<T>, String> {
+    if Instant::now() >= deadline {
+        return Err("查詢版本逾時，請稍後再試。".into());
+    }
+    let url = Url::parse(&format!("{RELEASES}{suffix}")).expect("fixed GitHub API URL");
+    let response = Response::get(&url, true)?;
     if response.status == 404 {
-        return Ok(Check::NoRelease);
+        return Ok(None);
     }
     response.require_success()?;
     let mut json = Vec::new();
-    response.read(1024 * 1024, deadline, |chunk, _| {
+    response.read(4 * 1024 * 1024, deadline, |chunk, _| {
         json.extend_from_slice(chunk);
         Ok(())
     })?;
-    let latest: Metadata = serde_json::from_slice(&json)
-        .map_err(|_| "無法讀取 GitHub 的版本資訊，請稍後再試。")?;
-    if latest.draft || latest.prerelease {
-        return Ok(Check::NoRelease);
+    serde_json::from_slice(&json).map(Some)
+        .map_err(|_| "無法讀取 GitHub 的版本資訊，請稍後再試。".into())
+}
+
+fn latest_release(channel: Channel, deadline: Instant) -> Result<Option<(Version, Metadata)>, String> {
+    if channel == Channel::Stable {
+        let Some(release) = metadata::<Metadata>("/latest", deadline)? else {
+            return Ok(None);
+        };
+        let version = channel.version(&release).ok_or("GitHub 回傳的穩定版標籤或發行狀態不正確。")?;
+        return Ok(Some((version, release)));
     }
-    let version = stable_version(latest.tag_name.strip_prefix('v').ok_or("發行標籤缺少 v 前綴。")?)?;
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| "無法辨識目前版本。")?;
-    if !version.cmp_precedence(&current).is_gt() {
+
+    // GitHub's /latest excludes prereleases. Skip stable releases and other
+    // preview series, walking older pages only if no develop build is visible.
+    const PAGE: usize = 30;
+    for page in 1u32.. {
+        let path = format!("?per_page={PAGE}&page={page}");
+        let Some(releases) = metadata::<Vec<Metadata>>(&path, deadline)? else {
+            return Ok(None);
+        };
+        let last = releases.len() < PAGE;
+        let newest = releases.into_iter().filter_map(|release| {
+            channel.version(&release).map(|version| (version, release))
+        }).max_by(|a, b| a.0.cmp_precedence(&b.0));
+        if newest.is_some() || last {
+            return Ok(newest);
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn check(channel: Channel) -> Result<Check, String> {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let Some((version, latest)) = latest_release(channel, deadline)? else {
+        return Ok(Check::NoRelease);
+    };
+    let current = Version::parse(VERSION).map_err(|_| "無法辨識目前版本。")?;
+    // An explicit channel switch can intentionally return to an older stable
+    // build. Within a channel, never offer the same version or a downgrade.
+    if channel == Channel::installed() && !version.cmp_precedence(&current).is_gt() {
         return Ok(Check::Current);
     }
 

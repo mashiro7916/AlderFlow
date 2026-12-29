@@ -157,7 +157,9 @@ internal static partial class Setup
         string target = Path.Combine(folder, Entry);
         using (var key = Registry.CurrentUser.CreateSubKey(RemoveKey)) {
             key.SetValue("DisplayName", "AlderFlow");
-            key.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
+            var version = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute));
+            key.SetValue("DisplayVersion", version.InformationalVersion);
             key.SetValue("Publisher", "AlderFlow");
             key.SetValue("DisplayIcon", "\"" + target + "\",0");
             key.SetValue("InstallLocation", folder);

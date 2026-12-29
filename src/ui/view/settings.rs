@@ -16,7 +16,7 @@ fn hint(text: &'static str) -> Div {
         .child(text)
 }
 
-fn choice(
+pub(super) fn choice(
     group: &'static str,
     index: usize,
     label: &'static str,
