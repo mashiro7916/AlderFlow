@@ -98,7 +98,10 @@ enum Modal {
         selected: Option<u64>,
         confirm: bool,
     },
-    Basket(PathBuf),
+    Basket {
+        dest: PathBuf,
+        drag_excluded: HashSet<PathBuf>,
+    },
     Zip(Vec<PathBuf>, PathBuf),
     Address(usize),
     Search(usize),

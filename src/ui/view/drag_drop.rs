@@ -176,39 +176,59 @@ impl DragSession {
     }
 }
 
+// Windows GPUI captures the mouse on press but does not export native drags.
+fn export_owner(event: &MouseMoveEvent, bounds: Bounds<Pixels>, w: &Window) -> Option<HWND> {
+    if event.pressed_button != Some(MouseButton::Left) {
+        return None;
+    }
+    let handle = HasWindowHandle::window_handle(w).ok()?;
+    let RawWindowHandle::Win32(native) = handle.as_raw() else {
+        return None;
+    };
+    let owner = HWND(native.hwnd.get() as _);
+    (!bounds.contains(&event.position) || shell::drag::over_other_window(owner)).then_some(owner)
+}
+
 impl Browser {
+    fn export_files(&mut self, owner: HWND, files: DragFiles, w: &mut Window, cx: &mut Cx) {
+        self.file_drag = DragSession::default();
+        cx.stop_active_drag(w);
+        cx.stop_propagation();
+        cx.notify();
+        if files.0.is_empty() {
+            return;
+        }
+        // Let the mouse callback and App borrow unwind before entering OLE.
+        cx.spawn(async move |this, cx| {
+            let paths = files.0.iter().map(|(path, _)| path.as_path());
+            if let Err(message) = shell::drag::start(owner, paths) {
+                let _ = this.update(cx, |this, cx| {
+                    if matches!(this.dialog, Some(Modal::Basket { .. })) {
+                        this.problem = message;
+                    } else {
+                        this.error(message);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn drag_events(&self, root: Div, cx: &Cx) -> Div {
         root.on_drag_move(cx.listener(|this, e: &DragMoveEvent<DragFiles>, w, cx| {
-            // Windows GPUI captures the mouse on press, but does not implement
-            // platform drag export. Only promote real, locally started files.
-            if e.event.pressed_button == Some(MouseButton::Left)
-                && let Ok(handle) = HasWindowHandle::window_handle(&*w)
-                && let RawWindowHandle::Win32(native) = handle.as_raw()
-            {
-                let owner = HWND(native.hwnd.get() as _);
-                if !e.bounds.contains(&e.event.position) || shell::drag::over_other_window(owner) {
-                    let files = e.drag(cx).0.clone();
-                    this.file_drag = DragSession::default();
-                    cx.stop_active_drag(w);
-                    cx.stop_propagation();
-                    cx.notify();
-                    // Allow the mouse callback and App borrow to unwind before
-                    // entering OLE. A return to this window is an ExternalPaths drop.
-                    cx.spawn(async move |this, cx| {
-                        let paths = files.iter().map(|(path, _)| path.as_path());
-                        if let Err(message) = shell::drag::start(owner, paths) {
-                            let _ = this.update(cx, |this, cx| {
-                                this.error(message);
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .detach();
-                    return;
-                }
-            }
-            if this.file_drag.incoming.is_none() {
+            if let Some(owner) = export_owner(&e.event, e.bounds, w) {
+                this.export_files(owner, e.drag(cx).clone(), w, cx);
+            } else if this.file_drag.incoming.is_none() {
                 this.file_drag.incoming = Some(Incoming::local(e.drag(cx)));
+            }
+        }))
+        // The basket is an export-only source. Its drag must never match a
+        // pane's internal move handler or trigger spring-open behind the modal.
+        .on_drag_move(cx.listener(|this, e: &DragMoveEvent<basket_view::BasketDrag>, w, cx| {
+            if let Some(owner) = export_owner(&e.event, e.bounds, w) {
+                let files = this.basket_drag_files(e.drag(cx));
+                this.export_files(owner, files, w, cx);
             }
         }))
         .on_drag_move(

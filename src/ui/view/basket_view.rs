@@ -9,7 +9,125 @@ enum BasketAction {
     Zip,
 }
 
+// Keep the drag distinct from pane drags. The full path list is only
+// materialized once the pointer reaches a different window.
+#[derive(Clone)]
+pub(super) enum BasketDrag {
+    One(PathBuf),
+    Checked(usize),
+}
+
+impl Render for BasketDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        drag_preview(match self {
+            Self::One(_) => 1,
+            Self::Checked(n) => *n,
+        })
+    }
+}
+
+fn basket_check(checked: bool, mixed: bool) -> Div {
+    let filled = checked || mixed;
+    line()
+        .size(px(16.))
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(if filled { TEAL } else { CONTROL }))
+        .bg(rgb(if filled { TEAL } else { PAPER }))
+        .when(checked, |d| d.child(icon("\u{e73e}", PAPER, 11.)))
+        .when(mixed, |d| d.child(div().w(px(8.)).h(px(2.)).bg(rgb(PAPER))))
+}
+
 impl Browser {
+    pub(super) fn basket_drag_files(&self, drag: &BasketDrag) -> DragFiles {
+        let Some(Modal::Basket { drag_excluded, .. }) = &self.dialog else {
+            return DragFiles(Arc::new(Vec::new()));
+        };
+        let paths = self.basket.iter().filter(|p| match drag {
+            BasketDrag::One(path) => *p == path,
+            BasketDrag::Checked(_) => !drag_excluded.contains(*p),
+        });
+        // CF_HDROP takes absolute paths for both files and folders. Do not
+        // query the filesystem here, including for remote or cloud items.
+        DragFiles(Arc::new(paths.map(|p| (p.clone(), false)).collect()))
+    }
+
+    fn basket_drag_bar(&self, excluded: &HashSet<PathBuf>, cx: &Cx) -> Div {
+        let total = self.basket.len();
+        let selected = if excluded.is_empty() {
+            total
+        } else {
+            self.basket.iter().filter(|p| !excluded.contains(*p)).count()
+        };
+        let all = selected == total;
+        let enabled = selected > 0;
+        let tone = if enabled { TEAL } else { DIM };
+        line()
+            .w_full()
+            .h(px(50.))
+            .flex_shrink_0()
+            .px(px(16.))
+            .gap_3()
+            .bg(rgb(SUBTLE))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                line()
+                    .id("basket-drag-select-all")
+                    .h(px(32.))
+                    .gap_2()
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(HOVER)))
+                    .child(line().w(px(24.)).justify_center().child(basket_check(all, enabled && !all)))
+                    .child(minor(format!("已勾選 {selected} / {total}")).text_color(rgb(INK)))
+                    .tooltip(tip(if all { "取消全選" } else { "全選" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(Modal::Basket { drag_excluded, .. }) = &mut this.dialog {
+                            drag_excluded.clear();
+                            if all {
+                                drag_excluded.extend(this.basket.iter().cloned());
+                            }
+                            this.problem.clear();
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(div().flex_1().min_w_0().child(minor("勾選只影響拖曳。直接拖曳檔名可帶出單一項目。")))
+            .child(
+                line()
+                    .id("basket-drag-out")
+                    .h(px(32.))
+                    .px_3()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .justify_center()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(rgb(if enabled { ACTIVE_LINE } else { BORDER }))
+                    .bg(rgb(if enabled { MINT } else { PAPER }))
+                    .text_size(px(13.))
+                    .text_color(rgb(tone))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(icon("\u{e7c2}", tone, 15.))
+                    .child(if all { "拖曳全部" } else { "拖曳已選" })
+                    .tooltip(tip(if enabled {
+                        "按住並拖到 Google Drive、郵件或其他支援檔案拖放的程式。原檔會保留。"
+                    } else {
+                        "先勾選要拖出的項目"
+                    }))
+                    .when(enabled, |d| {
+                        d.cursor(CursorStyle::OpenHand)
+                            .hover(|d| d.border_color(rgb(TEAL)))
+                            .on_drag(BasketDrag::Checked(selected), |drag, _, _, cx| {
+                                cx.new(|_| drag.clone())
+                            })
+                    }),
+            )
+    }
+
     pub(crate) fn collect_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Cx) {
         let old = self.basket.len();
         let mut known: HashSet<PathBuf> = self.basket.iter().cloned().collect();
@@ -101,7 +219,7 @@ impl Browser {
         cx.spawn(async move |this, cx| {
             let result = choosing.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(Modal::Basket(dest)) = &mut this.dialog else {
+                let Some(Modal::Basket { dest, .. }) = &mut this.dialog else {
                     return;
                 };
                 match result {
@@ -121,7 +239,7 @@ impl Browser {
     }
 
     fn basket_apply(&mut self, action: BasketAction, w: &mut Window, cx: &mut Cx) {
-        let Some(Modal::Basket(to)) = &self.dialog else {
+        let Some(Modal::Basket { dest: to, .. }) = &self.dialog else {
             return;
         };
         if self.basket.is_empty() || self.pending != 0 {
@@ -156,6 +274,8 @@ impl Browser {
 
     fn basket_entry(&self, i: usize, cx: &Cx) -> Stateful<Div> {
         let p = &self.basket[i];
+        let checked = !matches!(&self.dialog, Some(Modal::Basket { drag_excluded, .. }) if drag_excluded.contains(p));
+        let key = p.clone();
         let path = p.display().to_string();
         let source = p
             .parent()
@@ -170,18 +290,37 @@ impl Browser {
             .border_b_1()
             .border_color(rgb(BORDER))
             .hover(|d| d.bg(rgb(SOFT)))
-            .tooltip(tip(path))
             .child(
                 line()
+                    .id(("basket-drag-check", i))
+                    .size(px(24.))
                     .justify_center()
-                    .w(px(24.))
                     .flex_shrink_0()
-                    .child(minor((i + 1).to_string())),
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(HOVER)))
+                    .child(basket_check(checked, false))
+                    .tooltip(tip(if checked { "不加入整批拖曳" } else { "加入整批拖曳" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(Modal::Basket { drag_excluded, .. }) = &mut this.dialog {
+                            if !drag_excluded.remove(&key) {
+                                drag_excluded.insert(key.clone());
+                            }
+                            this.problem.clear();
+                            cx.notify();
+                        }
+                    })),
             )
             .child(
                 div()
+                    .id(("basket-drag-one", i))
                     .min_w_0()
                     .flex_1()
+                    .cursor(CursorStyle::OpenHand)
+                    .tooltip(tip(format!("{path}\n拖曳此項目到其他程式")))
+                    .on_drag(BasketDrag::One(p.clone()), |drag, _, _, cx| {
+                        cx.new(|_| drag.clone())
+                    })
                     .child(
                         div()
                             .truncate()
@@ -204,7 +343,10 @@ impl Browser {
                     .tooltip(tip("從暫存籃移除，原始檔案不變"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if i < this.basket.len() {
-                            this.basket.remove(i);
+                            let removed = this.basket.remove(i);
+                            if let Some(Modal::Basket { drag_excluded, .. }) = &mut this.dialog {
+                                drag_excluded.remove(&removed);
+                            }
                             this.problem.clear();
                             cx.notify()
                         }
@@ -212,7 +354,13 @@ impl Browser {
             )
     }
 
-    pub(super) fn basket_modal(&self, dir: &Path, bounds: Size<Pixels>, cx: &Cx) -> Div {
+    pub(super) fn basket_modal(
+        &self,
+        dir: &Path,
+        drag_excluded: &HashSet<PathBuf>,
+        bounds: Size<Pixels>,
+        cx: &Cx,
+    ) -> Div {
         let count = self.basket.len();
         let ready = count > 0 && self.pending == 0;
         let titlebar = modal_header("\u{e7bf}", "暫存籃", TEAL)
@@ -234,6 +382,9 @@ impl Browser {
                             .hover(|d| d.bg(rgb(HOVER)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.basket.clear();
+                                if let Some(Modal::Basket { drag_excluded, .. }) = &mut this.dialog {
+                                    drag_excluded.clear();
+                                }
                                 this.problem.clear();
                                 cx.notify()
                             }))
@@ -353,6 +504,7 @@ impl Browser {
                 .w((bounds.width - px(40.)).min(px(780.)))
                 .h((bounds.height - px(40.)).min(px(592.)))
                 .child(titlebar)
+                .when(count > 0, |d| d.child(self.basket_drag_bar(drag_excluded, cx)))
                 .child(center)
                 .child(target)
                 .when(!self.problem.is_empty(), |d| {

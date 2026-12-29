@@ -162,16 +162,20 @@ fn desc(c: Cmd) -> (&'static str, &'static str, &'static str) {
 struct DragFiles(Arc<Vec<(PathBuf, bool)>>);
 impl Render for DragFiles {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        line()
-            .rounded_md()
-            .bg(rgb(TEAL))
-            .px_3()
-            .py_2()
-            .gap_2()
-            .text_color(rgb(PAPER))
-            .child(icon("\u{e8b7}", PAPER, 15.))
-            .child(format!("{} 個項目", self.0.len()))
+        drag_preview(self.0.len())
     }
+}
+
+fn drag_preview(count: usize) -> Div {
+    line()
+        .rounded_md()
+        .bg(rgb(TEAL))
+        .px_3()
+        .py_2()
+        .gap_2()
+        .text_color(rgb(PAPER))
+        .child(icon("\u{e8b7}", PAPER, 15.))
+        .child(format!("{count} 個項目"))
 }
 
 impl Render for Browser {
