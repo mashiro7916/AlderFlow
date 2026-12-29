@@ -33,9 +33,17 @@ impl Browser {
             .when(active, |d| d.bg(rgb(TEAL)))
             .when(!active, |d| d.hover(|d| d.bg(rgb(HOVER))))
             .tooltip(tip(match destination {
-                None => "瀏覽檔案與資料夾",
-                Some(SpacePage::Find) => "搜尋所有已掃描的位置　Ctrl+Shift+F",
-                Some(SpacePage::Home) => "查看磁碟用量與大型檔案",
+                None => crate::tr!("瀏覽檔案與資料夾", "ファイルとフォルダーを表示", "Browse files and folders"),
+                Some(SpacePage::Find) => crate::tr!(
+                    "搜尋所有已掃描的位置　Ctrl+Shift+F",
+                    "スキャン済みの場所をすべて検索　Ctrl+Shift+F",
+                    "Search all scanned locations   Ctrl+Shift+F"
+                ),
+                Some(SpacePage::Home) => crate::tr!(
+                    "查看磁碟用量與大型檔案",
+                    "ディスク使用量と大きなファイルを確認",
+                    "View disk usage and large files"
+                ),
                 _ => label,
             }))
             .child(icon(glyph, if active { PAPER } else { SECONDARY }, 16.))
@@ -103,7 +111,7 @@ impl Browser {
                         .rounded_md()
                         .hover(|d| d.bg(rgb(BORDER)))
                         .child(icon("\u{e711}", MUTED, 10.))
-                        .tooltip(tip("移除收藏"))
+                        .tooltip(tip(crate::tr!("移除收藏", "お気に入りから削除", "Remove from favorites")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.pins.retain(|item| item != &path);
@@ -140,7 +148,7 @@ impl Browser {
             .when(!self.space.visible, |d| d.child(self.tree_link(cx)));
         if !self.pins.is_empty() {
             places = places
-                .child(section("收藏"))
+                .child(section(crate::tr!("收藏", "お気に入り", "Favorites")))
                 .children(self.pins.iter().enumerate().map(|(i, path)| {
                     self.side_link(
                         format!("pin-{i}"),
@@ -153,22 +161,22 @@ impl Browser {
                 }));
         }
         places = places
-            .child(section("快速存取"))
+            .child(section(crate::tr!("快速存取", "クイックアクセス", "Quick access")))
             .children(self.places.iter().enumerate().map(|(i, (name, path))| {
                 self.side_link(
                     format!("place-{i}"),
-                    name.clone(),
+                    crate::language::place_label(name).to_owned(),
                     path.clone(),
                     symbols.get(i).copied().unwrap_or("\u{e8b7}"),
                     false,
                     cx,
                 )
             }))
-            .child(section("磁碟機"))
+            .child(section(crate::tr!("磁碟機", "ドライブ", "Drives")))
             .children(self.drives.iter().enumerate().map(|(i, (name, path))| {
                 self.side_link(
                     format!("drive-{i}"),
-                    name.clone(),
+                    crate::language::drive_label(name),
                     path.clone(),
                     "\u{eda2}",
                     false,
@@ -186,9 +194,13 @@ impl Browser {
             .text_size(px(13.))
             .cursor_pointer()
             .hover(|d| d.bg(rgb(HOVER)))
-            .tooltip(tip("操作紀錄與復原　Ctrl+Shift+H"))
+            .tooltip(tip(crate::tr!(
+                "操作紀錄與復原　Ctrl+Shift+H",
+                "操作履歴と取り消し　Ctrl+Shift+H",
+                "History and undo   Ctrl+Shift+H"
+            )))
             .child(icon("\u{e81c}", MUTED, 16.))
-            .child("操作紀錄")
+            .child(crate::tr!("操作紀錄", "操作履歴", "History"))
             .on_click(cx.listener(|this, _, w, cx| this.act(Cmd::Timeline, w, cx)));
         div()
             .id("sidebar")
@@ -203,11 +215,11 @@ impl Browser {
             .border_color(rgb(BORDER))
             .px(px(8.))
             .py_2()
-            .child(self.workspace_link(None, "檔案管理", "\u{e8b7}", cx))
-            .child(self.workspace_link(Some(SpacePage::Find), "高速搜尋", "\u{e721}", cx))
-            .child(self.workspace_link(Some(SpacePage::Home), "空間分析", "\u{e9f9}", cx))
+            .child(self.workspace_link(None, crate::tr!("檔案管理", "ファイル", "Files"), "\u{e8b7}", cx))
+            .child(self.workspace_link(Some(SpacePage::Find), crate::tr!("高速搜尋", "高速検索", "Quick search"), "\u{e721}", cx))
+            .child(self.workspace_link(Some(SpacePage::Home), crate::tr!("空間分析", "容量分析", "Disk usage"), "\u{e9f9}", cx))
             .when(crate::space::DUPLICATE_ANALYSIS, |d| {
-                d.child(self.workspace_link(Some(SpacePage::Dups), "重複檔案", "\u{e8c8}", cx))
+                d.child(self.workspace_link(Some(SpacePage::Dups), crate::tr!("重複檔案", "重複ファイル", "Duplicates"), "\u{e8c8}", cx))
             })
             .child(
                 div()
@@ -240,9 +252,13 @@ impl Browser {
                     .cursor_pointer()
                     .text_size(px(13.))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .tooltip(tip("設定外觀、新分頁位置與檔案瀏覽方式"))
+                    .tooltip(tip(crate::tr!(
+                        "設定外觀、新分頁位置與檔案瀏覽方式",
+                        "外観、新しいタブの場所、ファイルの表示方法を設定",
+                        "Customize appearance, new tab location, and browsing options"
+                    )))
                     .child(icon("\u{e713}", MUTED, 16.))
-                    .child("設定")
+                    .child(crate::tr!("設定", "設定", "Settings"))
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.open_settings(SettingsPage::Appearance, w, cx);
                     })),

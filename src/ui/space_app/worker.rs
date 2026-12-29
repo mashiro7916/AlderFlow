@@ -20,7 +20,7 @@ pub(super) fn missing_scope(cfg: &Settings, data: &Catalog) -> Vec<PathBuf> {
 fn scan_scope(cfg: &Settings, data: &Catalog, c: &Control) -> Result<Catalog, String> {
     let missing = missing_scope(cfg, data);
     if missing.is_empty() {
-        return Err("請選擇要比對的資料夾。".into());
+        return Err(crate::tr!("請選擇要比對的資料夾。", "比較するフォルダーを選択してください。", "Choose folders to compare.").into());
     }
     let mut excluded = cfg.exclude.clone();
     excluded.push(cfg.folder());
@@ -36,8 +36,10 @@ fn scan_scope(cfg: &Settings, data: &Catalog, c: &Control) -> Result<Catalog, St
             .iter()
             .any(|row| row.dir && row.path.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
         {
-            return Err(format!(
+            return Err(crate::tf!(
                 "無法讀取比對範圍，請確認位置及排除設定。{}",
+                "比較範囲を読み取れません。場所と除外設定を確認してください。{}",
+                "Couldn’t read the comparison scope. Check the location and exclusions. {}",
                 path.display()
             ));
         }
@@ -91,7 +93,7 @@ pub(super) fn run(
             if !file.exists() {
                 return Ok(Output::Index(Catalog::default(), vec![], false));
             }
-            c.stage("載入上次索引");
+            c.stage(crate::tr!("載入上次索引", "前回のインデックスを読み込み中", "Loading the previous index"));
             let rows = db::load(&file, c)?;
             let index = Catalog::build(rows, c)?;
             c.check()?;
@@ -106,7 +108,11 @@ pub(super) fn run(
         }
         Task::Scan => {
             if cfg.roots.is_empty() {
-                return Err("請先選取磁碟或加入資料夾。".into());
+                return Err(crate::tr!(
+                    "請先選取磁碟或加入資料夾。",
+                    "先にドライブを選択するか、フォルダーを追加してください。",
+                    "Select a drive or add a folder first."
+                ).into());
             }
             fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
             let mut excluded = cfg.exclude.clone();
@@ -135,29 +141,41 @@ pub(super) fn run(
         }
         Task::Find => {
             if data.rows.is_empty() {
-                return Err("請先選擇要比對的資料夾。".into());
+                return Err(crate::tr!("請先選擇要比對的資料夾。", "先に比較するフォルダーを選択してください。", "Choose folders to compare first.").into());
             }
             if cfg.cross && cfg.scope.len() < 2 {
-                return Err("跨資料夾比對至少要指定兩個範圍。".into());
+                return Err(crate::tr!(
+                    "跨資料夾比對至少要指定兩個範圍。",
+                    "フォルダー間の比較には 2 つ以上の範囲を指定してください。",
+                    "Select at least two locations to compare across folders."
+                ).into());
             }
             if !missing_scope(cfg, data).is_empty() {
-                return Err("部分比對範圍無法讀取，請檢查資料夾後重試。".into());
+                return Err(crate::tr!(
+                    "部分比對範圍無法讀取，請檢查資料夾後重試。",
+                    "比較範囲の一部を読み取れません。フォルダーを確認して再試行してください。",
+                    "Some comparison locations couldn’t be read. Check the folders and try again."
+                ).into());
             }
             media_compare::find(data, cfg, &hash, c)?;
             Ok(Output::Dups)
         }
         Task::Compare | Task::Save => {
             if !file.exists() {
-                return Err("尚無可比較的索引。".into());
+                return Err(crate::tr!("尚無可比較的索引。", "比較できるインデックスがまだありません。", "No index is available to compare yet.").into());
             }
-            c.stage("讀取容量快照");
+            c.stage(crate::tr!("讀取容量快照", "容量のスナップショットを読み込み中", "Loading usage snapshots"));
             let diff = if matches!(task, Task::Save) {
                 db::snapshot(&file)?;
                 None
             } else {
-                let from = start.ok_or("請選擇基準快照")?;
+                let from = start.ok_or(crate::tr!("請選擇基準快照", "基準のスナップショットを選択してください", "Select a baseline snapshot"))?;
                 if end.is_some_and(|e| e <= from) {
-                    return Err("結束時間必須晚於基準快照。".into());
+                    return Err(crate::tr!(
+                        "結束時間必須晚於基準快照。",
+                        "終了時刻は基準のスナップショットより後にしてください。",
+                        "The end time must be later than the baseline snapshot."
+                    ).into());
                 }
                 Some(Changes::build(db::changes(&file, from, end)?))
             };
@@ -187,7 +205,7 @@ pub(super) fn run(
             ))
         }
         Task::Organize(to) => {
-            c.stage("檢查整理清單與保留副本");
+            c.stage(crate::tr!("檢查整理清單與保留副本", "整理リストと残すコピーを確認中", "Checking the cleanup list and retained copies"));
             let paths = space::validate_plan(data, dups, cfg, planned, c)?;
             let before = space::free_space(&paths);
             c.check()?;

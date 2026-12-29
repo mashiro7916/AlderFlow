@@ -109,10 +109,10 @@ impl Incoming {
 
     fn effect(&self, dest: &Target, keys: Keys) -> Effect {
         if dest.read_only {
-            return Effect::Blocked("無法放入此位置");
+            return Effect::Blocked(crate::tr!("無法放入此位置", "ここにはドロップできません", "Can’t drop here"));
         }
         if self.files.0.is_empty() {
-            return Effect::Blocked("沒有可拖曳的項目");
+            return Effect::Blocked(crate::tr!("沒有可拖曳的項目", "ドラッグできる項目がありません", "No items to drag"));
         }
         if self.archive.is_some() {
             return Effect::Extract;
@@ -124,7 +124,11 @@ impl Incoming {
             .iter()
             .any(|(path, _)| dest.path.ancestors().any(|p| same_path(p, path)))
         {
-            return Effect::Blocked("不能拖到自己或自己的子資料夾");
+            return Effect::Blocked(crate::tr!(
+                "不能拖到自己或自己的子資料夾",
+                "自分自身やそのサブフォルダーにはドロップできません",
+                "Can’t drop an item into itself or a subfolder"
+            ));
         }
         if keys.copy || (!keys.move_files && !items.iter().all(|(p, _)| same_drive(p, &dest.path)))
         {
@@ -134,7 +138,11 @@ impl Incoming {
             .iter()
             .any(|(p, _)| p.parent().is_some_and(|dir| same_path(dir, &dest.path)))
         {
-            return Effect::Blocked("項目已在這裡，按住 Ctrl 可建立副本");
+            return Effect::Blocked(crate::tr!(
+                "項目已在這裡，按住 Ctrl 可建立副本",
+                "すでにここにあります。Ctrl キーを押しながらコピーできます",
+                "Already here. Hold Ctrl to make a copy"
+            ));
         }
         Effect::Move
     }
@@ -443,9 +451,9 @@ impl Browser {
         let input = self.file_drag.incoming.as_ref()?;
         let n = input.files.0.len();
         let (label, color) = match h.effect {
-            Effect::Copy => (format!("複製 {n} 項至"), TEAL),
-            Effect::Move => (format!("移動 {n} 項至"), TEAL),
-            Effect::Extract => (format!("解壓縮 {n} 項至"), TEAL),
+            Effect::Copy => (crate::tf!("複製 {n} 項至", "{n} 項目のコピー先", "Copy ({n}) to"), TEAL),
+            Effect::Move => (crate::tf!("移動 {n} 項至", "{n} 項目の移動先", "Move ({n}) to"), TEAL),
+            Effect::Extract => (crate::tf!("解壓縮 {n} 項至", "{n} 項目の展開先", "Extract ({n}) to"), TEAL),
             Effect::Blocked(reason) => (reason.to_owned(), RED),
         };
         Some(
@@ -476,7 +484,11 @@ impl Browser {
                         .child(h.target.path.display().to_string()),
                 )
                 .when(input.archive.is_none(), |d| {
-                    d.child(minor("Ctrl 複製　Shift 移動"))
+                    d.child(minor(crate::tr!(
+                        "Ctrl 複製　Shift 移動",
+                        "Ctrl でコピー　Shift で移動",
+                        "Ctrl to copy · Shift to move"
+                    )))
                 }),
         )
     }

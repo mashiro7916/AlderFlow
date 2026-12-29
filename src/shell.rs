@@ -66,11 +66,11 @@ pub enum Job {
 
 fn wide_path(path: &Path) -> Result<Vec<u16>, String> {
     if !path.is_absolute() {
-        return Err(format!("請使用完整路徑：{}", path.display()));
+        return Err(crate::tf!("請使用完整路徑：{}", "絶対パスを指定してください。{}", "Use an absolute path. {}", path.display()));
     }
     let mut units: Vec<u16> = path.as_os_str().encode_wide().collect();
     if units.contains(&0) {
-        return Err("路徑含有無效的空字元".into());
+        return Err(crate::tr!("路徑含有無效的空字元", "パスに無効なヌル文字が含まれています。", "The path contains a null character.").into());
     }
     units.push(0);
     Ok(units)
@@ -81,7 +81,7 @@ fn wide_name(name: &str) -> Result<Vec<u16>, String> {
         || name.ends_with([' ', '.'])
         || name.chars().any(|c| c < ' ' || r#"\/:*?"<>|"#.contains(c))
     {
-        return Err("名稱不可為空白、包含路徑或保留字元，也不可用句點或空格結尾".into());
+        return Err(crate::tr!("名稱不可為空白、包含路徑或保留字元，也不可用句點或空格結尾", "名前にパスや予約文字は使えません。空の名前や末尾の空白、ピリオドも使えません。", "Enter a name without paths, reserved characters, trailing spaces or trailing periods.").into());
     }
     Ok(name.encode_utf16().chain([0]).collect())
 }
@@ -91,9 +91,9 @@ fn shell_error(err: Error) -> String {
         || err.code() == COPYENGINE_E_USER_CANCELLED
         || err.code() == HRESULT::from_win32(ERROR_CANCELLED.0)
     {
-        "已取消操作，部分項目可能已完成".into()
+        crate::tr!("已取消操作，部分項目可能已完成", "操作をキャンセルしました。一部は完了している可能性があります。", "Cancelled. Some items may have completed.").into()
     } else {
-        format!("Windows 檔案操作失敗：{err}")
+        crate::tf!("Windows 檔案操作失敗：{err}", "Windows のファイル操作に失敗しました。{err}", "Windows file operation failed. {err}")
     }
 }
 
@@ -103,7 +103,7 @@ impl Apartment {
     fn enter() -> Result<Self, String> {
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
             .ok()
-            .map_err(|e| format!("無法初始化 Windows Shell：{e}"))?;
+            .map_err(|e| crate::tf!("無法初始化 Windows Shell：{e}", "Windows シェルを初期化できません。{e}", "Cannot initialize the Windows shell. {e}"))?;
         Ok(Self)
     }
 }
@@ -117,17 +117,17 @@ impl Drop for Apartment {
 fn item(path: &Path) -> Result<IShellItem, String> {
     let name = wide_path(path)?;
     unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
-        .map_err(|e| format!("無法存取 {}：{e}", path.display()))
+        .map_err(|e| crate::tf!("無法存取 {}：{e}", "{} にアクセスできません。{e}", "Cannot access {}. {e}", path.display()))
 }
 
 fn source_parent(path: &Path) -> Result<&Path, String> {
     path.parent()
         .filter(|_| path.file_name().is_some())
-        .ok_or_else(|| format!("無法對根目錄執行這個操作：{}", path.display()))
+        .ok_or_else(|| crate::tf!("無法對根目錄執行這個操作：{}", "ルートフォルダーには実行できません。{}", "This operation is unavailable on a root folder. {}", path.display()))
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, String> {
-    fs::canonicalize(path).map_err(|e| format!("無法解析 {}：{e}", path.display()))
+    fs::canonicalize(path).map_err(|e| crate::tf!("無法解析 {}：{e}", "{} のパスを解決できません。{e}", "Cannot resolve {}. {e}", path.display()))
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -138,7 +138,7 @@ fn check_recycle(path: &Path) -> Result<(), String> {
     // Query the volume containing the entry, not the target of a directory link.
     let parent = wide_path(source_parent(path)?)?;
     let mut volume = vec![0u16; 32768];
-    let unavailable = || format!("無法確認回收筒可用，已停止刪除：{}", path.display());
+    let unavailable = || crate::tf!("無法確認回收筒可用，已停止刪除：{}", "ごみ箱の利用を確認できないため、削除を中止しました。{}", "Deletion stopped because the Recycle Bin may be unavailable. {}", path.display());
     unsafe {
         GetVolumePathNameW(PCWSTR(parent.as_ptr()), &mut volume).map_err(|_| unavailable())?;
         let root = PCWSTR(volume.as_ptr());
@@ -203,10 +203,10 @@ fn execute(
     let message = match job {
         Job::Copy(paths, destination) | Job::Move(paths, destination) => {
             if paths.is_empty() {
-                return Err("請先選取檔案或資料夾".into());
+                return Err(crate::tr!("請先選取檔案或資料夾", "ファイルまたはフォルダーを選択してください。", "Select files or folders first.").into());
             }
             if !destination.is_dir() {
-                return Err(format!("目的資料夾無法使用：{}", destination.display()));
+                return Err(crate::tf!("目的資料夾無法使用：{}", "保存先を利用できません。{}", "Destination unavailable. {}", destination.display()));
             }
             let target = item(&destination)?;
             let actual_target = canonical(&destination)?;
@@ -216,15 +216,14 @@ fn execute(
                 let parent = canonical(source_parent(path)?)?;
                 if same_path(&parent, &actual_target) {
                     if moving {
-                        return Err(format!("項目已在目的資料夾：{}", path.display()));
+                        return Err(crate::tf!("項目已在目的資料夾：{}", "項目はすでに移動先にあります。{}", "Item already in the destination. {}", path.display()));
                     }
                     flags |= FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
                 }
                 if path.is_dir() {
                     let source = canonical(path)?;
                     if actual_target.ancestors().any(|p| same_path(p, &source)) {
-                        return Err(format!(
-                            "無法將資料夾放進自身或其子目錄：{}",
+                        return Err(crate::tf!("無法將資料夾放進自身或其子目錄：{}", "フォルダー自体やそのサブフォルダーには入れられません。{}", "A folder cannot be placed inside itself or its subfolders. {}",
                             path.display()
                         ));
                     }
@@ -239,15 +238,14 @@ fn execute(
                 }
                 .map_err(shell_error)?;
             }
-            format!(
-                "已{} {} 個項目",
-                if moving { "移動" } else { "複製" },
+            crate::tf!("已{} {} 個項目", "{1} 件を{0}しました。", "{} {} items.",
+                if moving { crate::tr!("移動", "移動", "Moved") } else { crate::tr!("複製", "コピー", "Copied") },
                 paths.len()
             )
         }
         Job::Recycle(paths) => {
             if paths.is_empty() {
-                return Err("請先選取要移到回收筒的項目".into());
+                return Err(crate::tr!("請先選取要移到回收筒的項目", "ごみ箱に移す項目を選択してください。", "Select the items to recycle.").into());
             }
             flags |= FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING;
             for (index, path) in paths.iter().enumerate() {
@@ -257,7 +255,7 @@ fn execute(
                 let source = item(path)?;
                 unsafe { operation.DeleteItem(&source, sink.as_ref()) }.map_err(shell_error)?;
             }
-            format!("已將 {} 個項目移到回收筒", paths.len())
+            crate::tf!("已將 {} 個項目移到回收筒", "{} 件をごみ箱に移動しました。", "Moved {} items to the Recycle Bin.", paths.len())
         }
         Job::Rename(path, name) => {
             source_parent(&path)?;
@@ -266,7 +264,7 @@ fn execute(
             let sink = progress(0);
             unsafe { operation.RenameItem(&source, PCWSTR(new_name.as_ptr()), sink.as_ref()) }
                 .map_err(shell_error)?;
-            format!("已重新命名為「{name}」")
+            crate::tf!("已重新命名為「{name}」", "「{name}」に名前を変更しました。", "Renamed to “{name}”.")
         }
         Job::NewFolder(parent, name) => {
             let folder = item(&parent)?;
@@ -282,7 +280,7 @@ fn execute(
                 )
             }
             .map_err(shell_error)?;
-            format!("已新增資料夾「{name}」")
+            crate::tf!("已新增資料夾「{name}」", "フォルダー「{name}」を作成しました。", "Created folder “{name}”.")
         }
     };
 
@@ -310,7 +308,7 @@ fn execute(
         }
         if report.blocked.load(Ordering::Relaxed) {
             return Err(
-                "Windows 無法回收此項目，已阻止永久刪除。先前完成的項目可能已移到回收筒".into(),
+                crate::tr!("Windows 無法回收此項目，已阻止永久刪除。先前完成的項目可能已移到回收筒", "ごみ箱に移せないため、完全な削除を防ぎました。先に処理した項目はごみ箱にある可能性があります。", "Permanent deletion blocked because Windows could not recycle this item. Earlier items may be in the Recycle Bin.").into(),
             );
         }
         result.map_err(shell_error)?;
@@ -319,7 +317,7 @@ fn execute(
             return Err(shell_error(Error::from_hresult(code)));
         }
         if aborted.map_err(shell_error)?.as_bool() || code == COPYENGINE_S_USER_IGNORED {
-            return Err("已取消或略過部分操作，先前完成的項目不會自動還原".into());
+            return Err(crate::tr!("已取消或略過部分操作，先前完成的項目不會自動還原", "一部の操作がキャンセルまたはスキップされました。完了済みの操作は自動では元に戻りません。", "Some operations were cancelled or skipped. Completed operations will not be undone automatically.").into());
         }
     }
     Ok(message)
@@ -517,8 +515,7 @@ pub fn open(path: &Path) -> Result<(), String> {
     if (result.0 as isize) > 32 {
         Ok(())
     } else {
-        Err(format!(
-            "無法開啟 {}（Shell 錯誤 {}）",
+        Err(crate::tf!("無法開啟 {}（Shell 錯誤 {}）", "{} を開けません（シェル エラー {}）。", "Cannot open {} (shell error {}).",
             path.display(),
             result.0 as isize
         ))
@@ -532,7 +529,7 @@ pub fn properties(path: &Path) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err(format!("無法顯示 {} 的內容", path.display()))
+        Err(crate::tf!("無法顯示 {} 的內容", "{} のプロパティを表示できません。", "Cannot display properties for {}.", path.display()))
     }
 }
 
@@ -563,7 +560,7 @@ impl Clipboard {
                         None,
                     )
                 }
-                .map_err(|e| format!("無法建立剪貼簿視窗：{e}"))?,
+                .map_err(|e| crate::tf!("無法建立剪貼簿視窗：{e}", "クリップボードのウィンドウを作成できません。{e}", "Cannot create the clipboard window. {e}"))?,
             )
         } else {
             None
@@ -579,7 +576,7 @@ impl Clipboard {
                     let _ = DestroyWindow(hwnd);
                 }
             }
-            return Err(format!("無法開啟剪貼簿，可能正由其他程式使用：{e}"));
+            return Err(crate::tf!("無法開啟剪貼簿，可能正由其他程式使用：{e}", "クリップボードを開けません。別のアプリが使用中の可能性があります。{e}", "Cannot open the clipboard. It may be in use. {e}"));
         }
         Ok(Self { temporary })
     }
@@ -602,10 +599,10 @@ impl ClipboardBlock {
     fn create(size: usize, write: impl FnOnce(*mut u8)) -> Result<Self, String> {
         unsafe {
             let block =
-                Self(GlobalAlloc(GHND, size).map_err(|e| format!("無法配置剪貼簿記憶體：{e}"))?);
+                Self(GlobalAlloc(GHND, size).map_err(|e| crate::tf!("無法配置剪貼簿記憶體：{e}", "クリップボードのメモリを確保できません。{e}", "Cannot allocate clipboard memory. {e}"))?);
             let p = GlobalLock(block.0);
             if p.is_null() {
-                return Err("無法寫入剪貼簿記憶體".into());
+                return Err(crate::tr!("無法寫入剪貼簿記憶體", "クリップボードのメモリに書き込めません。", "Cannot write to clipboard memory.").into());
             }
             write(p.cast());
             let _ = GlobalUnlock(block.0);
@@ -615,7 +612,7 @@ impl ClipboardBlock {
 
     fn publish(self, format: u32) -> Result<(), String> {
         unsafe { SetClipboardData(format, Some(HANDLE(self.0.0))) }
-            .map_err(|e| format!("無法設定剪貼簿資料：{e}"))?;
+            .map_err(|e| crate::tf!("無法設定剪貼簿資料：{e}", "クリップボードにデータを設定できません。{e}", "Cannot set clipboard data. {e}"))?;
         // On success the clipboard owns the allocation, even after we close it.
         mem::forget(self);
         Ok(())
@@ -633,7 +630,7 @@ impl Drop for ClipboardBlock {
 fn effect_format() -> Result<u32, String> {
     let id = unsafe { RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) };
     if id == 0 {
-        Err("無法註冊剪貼簿的檔案傳送格式".into())
+        Err(crate::tr!("無法註冊剪貼簿的檔案傳送格式", "クリップボードにファイル転送形式を登録できません。", "Cannot register the clipboard file transfer format.").into())
     } else {
         Ok(id)
     }
@@ -647,7 +644,7 @@ fn file_drop_block<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<Clipboar
         names.extend(wide_path(path)?);
     }
     if names.is_empty() {
-        return Err("請先選取檔案或資料夾".into());
+        return Err(crate::tr!("請先選取檔案或資料夾", "ファイルまたはフォルダーを選択してください。", "Select files or folders first.").into());
     }
     names.push(0); // CF_HDROP uses a double-NUL-terminated UTF-16 list.
     let offset = size_of::<DROPFILES>();
@@ -675,7 +672,7 @@ pub fn put_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
     })?;
 
     let _clipboard = Clipboard::acquire(true)?;
-    unsafe { EmptyClipboard() }.map_err(|e| format!("無法更新剪貼簿：{e}"))?;
+    unsafe { EmptyClipboard() }.map_err(|e| crate::tf!("無法更新剪貼簿：{e}", "クリップボードを更新できません。{e}", "Cannot update the clipboard. {e}"))?;
     files.publish(u32::from(CF_HDROP.0))?;
     if let Err(e) = preferred.publish(effect_id) {
         // Do not leave an ambiguous cut operation on the clipboard.
@@ -712,27 +709,27 @@ pub fn get_files() -> Result<(Vec<PathBuf>, bool), String> {
     let _clipboard = Clipboard::acquire(false)?;
     // CF_HDROP belongs to the clipboard. Never call DragFinish on this handle.
     let raw = unsafe { GetClipboardData(u32::from(CF_HDROP.0)) }
-        .map_err(|_| "剪貼簿中沒有可貼上的檔案或資料夾".to_string())?;
+        .map_err(|_| crate::tr!("剪貼簿中沒有可貼上的檔案或資料夾", "クリップボードに貼り付け可能なファイルやフォルダーがありません。", "No files or folders to paste from the clipboard.").to_string())?;
     let hdrop = HDROP(raw.0);
     let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
     if count == 0 {
-        return Err("剪貼簿中沒有可貼上的檔案或資料夾".into());
+        return Err(crate::tr!("剪貼簿中沒有可貼上的檔案或資料夾", "クリップボードに貼り付け可能なファイルやフォルダーがありません。", "No files or folders to paste from the clipboard.").into());
     }
     let mut paths = Vec::new();
     for i in 0..count {
         let len = unsafe { DragQueryFileW(hdrop, i, None) };
         if len == 0 || len > 32767 {
-            return Err("剪貼簿中的檔案路徑無效或過長".into());
+            return Err(crate::tr!("剪貼簿中的檔案路徑無效或過長", "クリップボードのパスが無効か、長すぎます。", "Clipboard path is invalid or too long.").into());
         }
         let mut buffer = vec![0u16; len as usize + 1];
         let copied = unsafe { DragQueryFileW(hdrop, i, Some(&mut buffer)) };
         if copied != len {
-            return Err("無法完整讀取剪貼簿中的檔案路徑".into());
+            return Err(crate::tr!("無法完整讀取剪貼簿中的檔案路徑", "クリップボードから完全なパスを取得できません。", "Cannot read the full path from the clipboard.").into());
         }
         buffer.truncate(copied as usize);
         let path = PathBuf::from(OsString::from_wide(&buffer));
         if !path.is_absolute() {
-            return Err("剪貼簿中的檔案路徑不完整".into());
+            return Err(crate::tr!("剪貼簿中的檔案路徑不完整", "クリップボードのパスが不完全です。", "The clipboard path is incomplete.").into());
         }
         paths.push(path);
     }

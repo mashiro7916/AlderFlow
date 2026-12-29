@@ -31,10 +31,34 @@ use windows::Win32::{
 const PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_NODES: usize = 250_000;
 const MAX_INDEX_NAMES: usize = 128 * 1024 * 1024;
-const CHANGED: &str = "壓縮檔已變更，請重新開啟";
-const INVALID: &str = "壓縮檔內含不安全的路徑或檔名";
-const TOO_LARGE: &str = "壓縮檔的目錄索引超出安全上限";
-const ENCRYPTED: &str = "此項目已加密，目前不支援解密";
+fn archive_changed() -> &'static str {
+    crate::tr!("壓縮檔已變更，請重新開啟", "圧縮ファイルが変更されました。開き直してください", "The archive has changed. Reopen it to continue.")
+}
+
+fn invalid_archive_path() -> &'static str {
+    crate::tr!(
+        "壓縮檔內含不安全的路徑或檔名",
+        "圧縮ファイルに安全でないパスまたはファイル名があります",
+        "The archive contains an unsafe path or file name"
+    )
+}
+
+fn index_too_large() -> &'static str {
+    crate::tr!(
+        "壓縮檔的目錄索引超出安全上限",
+        "圧縮ファイルのディレクトリ索引が安全な上限を超えています",
+        "The archive directory index exceeds the safety limit"
+    )
+}
+
+fn encrypted_entry() -> &'static str {
+    crate::tr!(
+        "此項目已加密，目前不支援解密",
+        "この項目は暗号化されています。復号には対応していません",
+        "This item is encrypted. Decryption is unsupported."
+    )
+}
+
 
 #[derive(Debug, PartialEq, Eq)]
 struct Stamp {
@@ -52,16 +76,20 @@ fn hold_source(path: &Path) -> Result<(File, Stamp), String> {
         .read(true)
         .share_mode(FILE_SHARE_READ.0)
         .open(path)
-        .map_err(|e| format!("無法讀取或鎖定壓縮檔：{e}"))?;
+        .map_err(|e| crate::tf!(
+            "無法讀取或鎖定壓縮檔：{e}",
+            "圧縮ファイルを読み取るかロックすることができません。{e}",
+            "Couldn’t read or lock the archive. {e}"
+        ))?;
     let meta = file
         .metadata()
-        .map_err(|e| format!("無法讀取壓縮檔資訊：{e}"))?;
+        .map_err(|e| crate::tf!("無法讀取壓縮檔資訊：{e}", "圧縮ファイルの情報を読み取れません。{e}", "Couldn’t read archive information. {e}"))?;
     if !meta.is_file() {
-        return Err("請選擇壓縮檔".into());
+        return Err(crate::tr!("請選擇壓縮檔", "圧縮ファイルを選択してください", "Select an archive").into());
     }
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
-        .map_err(|e| format!("無法辨識壓縮檔：{e}"))?;
+        .map_err(|e| crate::tf!("無法辨識壓縮檔：{e}", "圧縮ファイルを識別できません。{e}", "Couldn’t identify the archive. {e}"))?;
     let stamp = Stamp {
         volume: info.dwVolumeSerialNumber,
         index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
@@ -101,7 +129,11 @@ pub struct Archive {
 
 impl Archive {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let path = std::path::absolute(path).map_err(|e| format!("壓縮檔路徑無效：{e}"))?;
+        let path = std::path::absolute(path).map_err(|e| crate::tf!(
+            "壓縮檔路徑無效：{e}",
+            "圧縮ファイルのパスが無効です。{e}",
+            "Invalid archive path. {e}"
+        ))?;
         let (_guard, stamp) = hold_source(&path)?;
         let mut reader = Reader::open(&path)?;
         let mut archive = Self {
@@ -127,9 +159,9 @@ impl Archive {
         // Reader has already rejected links and non-regular filesystem entries.
         let raw = member.name.as_str();
         if raw.is_empty() || raw.starts_with(['/', '\\']) || raw.encode_utf16().count() >= 32767 {
-            return Err(INVALID.into());
+            return Err(invalid_archive_path().into());
         }
-        *budget = budget.checked_sub(raw.len()).ok_or(TOO_LARGE)?;
+        *budget = budget.checked_sub(raw.len()).ok_or_else(index_too_large)?;
         let name = if member.dir {
             raw.strip_suffix(['/', '\\']).unwrap_or(raw)
         } else {
@@ -141,7 +173,11 @@ impl Archive {
             if part == "." && (parts.peek().is_some() || member.dir) {
                 continue;
             }
-            model::validate_name(part).map_err(|e| format!("{INVALID}「{part}」：{e}"))?;
+            model::validate_name(part).map_err(|e| crate::tf!(
+                "{}「{part}」：{e}",
+                "{}。「{part}」のエラーは次のとおりです。{e}",
+                "{} (“{part}”). {e}"
+            , invalid_archive_path()))?;
             if part
                 .split('.')
                 .next()
@@ -149,24 +185,28 @@ impl Archive {
                 .trim_end()
                 .eq_ignore_ascii_case("CLOCK$")
             {
-                return Err(INVALID.into());
+                return Err(invalid_archive_path().into());
             }
             let key = part.to_uppercase();
             let dir = parts.peek().is_some() || member.dir;
             if let Some(&current) = self.nodes[id].children.get(&key) {
                 let known = &self.nodes[current];
                 if !known.dir || !dir || known.name() != OsStr::new(part) {
-                    return Err(format!("壓縮檔內有同名或大小寫衝突：{raw}"));
+                    return Err(crate::tf!(
+                        "壓縮檔內有同名或大小寫衝突：{raw}",
+                        "圧縮ファイル内で名前が重複しているか、大文字と小文字だけが異なります。{raw}",
+                        "Archive names are identical or differ only by case. {raw}"
+                    ));
                 }
                 id = current;
             } else {
                 if self.nodes.len() >= MAX_NODES {
-                    return Err(TOO_LARGE.into());
+                    return Err(index_too_large().into());
                 }
                 let relative = self.nodes[id].relative.join(part);
                 *budget = budget
                     .checked_sub(relative.as_os_str().len())
-                    .ok_or(TOO_LARGE)?;
+                    .ok_or_else(index_too_large)?;
                 let next = self.nodes.len();
                 self.nodes[id].children.insert(key, next);
                 self.nodes.push(Node {
@@ -179,10 +219,10 @@ impl Archive {
         }
         let node = &mut self.nodes[id];
         if node.header.is_some() || node.dir != member.dir {
-            return Err(format!("壓縮檔內有重複的項目：{raw}"));
+            return Err(crate::tf!("壓縮檔內有重複的項目：{raw}", "圧縮ファイル内に重複する項目があります。{raw}", "Duplicate archive entry. {raw}"));
         }
         if !member.dir {
-            self.unpacked = self.unpacked.checked_add(member.size).ok_or(TOO_LARGE)?;
+            self.unpacked = self.unpacked.checked_add(member.size).ok_or_else(index_too_large)?;
         }
         node.header = Some(member.name);
         node.encrypted = member.encrypted;
@@ -194,23 +234,23 @@ impl Archive {
     fn guard(&self) -> Result<File, String> {
         let (file, stamp) = hold_source(&self.path)?;
         if stamp != self.stamp {
-            return Err(CHANGED.into());
+            return Err(archive_changed().into());
         }
         Ok(file)
     }
 
     fn lookup(&self, path: &Path) -> Result<usize, String> {
-        let relative = path.strip_prefix(&self.path).map_err(|_| INVALID)?;
+        let relative = path.strip_prefix(&self.path).map_err(|_| invalid_archive_path())?;
         let mut id = 0;
         for component in relative.components() {
             let Component::Normal(part) = component else {
-                return Err(INVALID.into());
+                return Err(invalid_archive_path().into());
             };
-            let key = part.to_str().ok_or(INVALID)?.to_uppercase();
+            let key = part.to_str().ok_or_else(invalid_archive_path)?.to_uppercase();
             id = *self.nodes[id]
                 .children
                 .get(&key)
-                .ok_or("找不到壓縮檔內的項目")?;
+                .ok_or(crate::tr!("找不到壓縮檔內的項目", "圧縮ファイル内に項目が見つかりません", "Archive entry not found"))?;
         }
         Ok(id)
     }
@@ -218,7 +258,7 @@ impl Archive {
     fn directory(&self, path: &Path) -> Result<usize, String> {
         let id = self.lookup(path)?;
         if !self.nodes[id].dir {
-            return Err("這個項目不是資料夾".into());
+            return Err(crate::tr!("這個項目不是資料夾", "この項目はフォルダーではありません", "This item isn’t a folder").into());
         }
         Ok(id)
     }
@@ -234,7 +274,7 @@ impl Archive {
                 let path = self.path.join(&node.relative);
                 let mut kind = model::file_kind(&path, node.dir);
                 if node.encrypted {
-                    kind.push_str("（已加密）");
+                    kind.push_str(crate::tr!("（已加密）", "（暗号化済み）", " (encrypted)"));
                 }
                 Entry {
                     path,
@@ -253,14 +293,14 @@ impl Archive {
     // Reader is sequential, including solid 7z archives. Never use a new
     // header as an output path; match it against the validated index first.
     fn advance(&self, reader: &mut Reader, id: usize) -> Result<(), String> {
-        let member = reader.next()?.ok_or(CHANGED)?;
+        let member = reader.next()?.ok_or_else(archive_changed)?;
         let node = &self.nodes[id];
         if node.header.as_deref() != Some(member.name.as_str())
             || node.dir != member.dir
             || node.size != member.size
             || node.encrypted != member.encrypted
         {
-            return Err(CHANGED.into());
+            return Err(archive_changed().into());
         }
         Ok(())
     }
@@ -269,13 +309,17 @@ impl Archive {
         let target = self.lookup(path)?;
         let node = &self.nodes[target];
         if node.dir {
-            return Err("請選擇要預覽的檔案".into());
+            return Err(crate::tr!("請選擇要預覽的檔案", "プレビューするファイルを選択してください", "Select a file to preview").into());
         }
         if node.encrypted {
-            return Err(ENCRYPTED.into());
+            return Err(encrypted_entry().into());
         }
         if node.size > PREVIEW_LIMIT {
-            return Err("壓縮檔內的預覽上限為 32 MiB".into());
+            return Err(crate::tr!(
+                "壓縮檔內的預覽上限為 32 MiB",
+                "圧縮ファイル内でプレビューできる上限は 32 MiB です",
+                "Archive previews are limited to 32 MiB"
+            ).into());
         }
         let _guard = self.guard()?;
         let mut reader = Reader::open(&self.path)?;
@@ -285,15 +329,23 @@ impl Archive {
                 let mut bytes = Vec::new();
                 bytes
                     .try_reserve_exact(node.size as usize)
-                    .map_err(|_| "預覽記憶體不足")?;
+                    .map_err(|_| crate::tr!(
+                        "預覽記憶體不足",
+                        "プレビュー用のメモリが不足しています",
+                        "Not enough memory for the preview"
+                    ))?;
                 let count = reader.copy_to(&mut bytes, node.size)?;
                 if count != node.size || bytes.len() as u64 != node.size {
-                    return Err("壓縮檔內的資料長度不符".into());
+                    return Err(crate::tr!(
+                        "壓縮檔內的資料長度不符",
+                        "圧縮ファイル内のデータ長が一致しません",
+                        "Archive data length mismatch"
+                    ).into());
                 }
                 return Ok(bytes);
             }
         }
-        Err(CHANGED.into())
+        Err(archive_changed().into())
     }
 
     pub fn extract(
@@ -312,7 +364,11 @@ impl Archive {
             for path in selected {
                 let id = self.lookup(path)?;
                 if self.nodes[id].relative.parent() != Some(folder.relative.as_path()) {
-                    return Err("請選擇目前壓縮檔目錄下的直接子項目".into());
+                    return Err(crate::tr!(
+                        "請選擇目前壓縮檔目錄下的直接子項目",
+                        "圧縮ファイルの現在のフォルダー直下にある項目を選択してください",
+                        "Select items directly inside the current archive folder"
+                    ).into());
                 }
                 roots.push(id);
             }
@@ -325,36 +381,56 @@ impl Archive {
         let mut required = 0u64;
         while let Some(id) = pending.pop() {
             if std::mem::replace(&mut selected_nodes[id], true) {
-                return Err("選取的解壓項目重複".into());
+                return Err(crate::tr!(
+                    "選取的解壓項目重複",
+                    "展開する項目が重複しています",
+                    "The extraction selection contains duplicates"
+                ).into());
             }
             let node = &self.nodes[id];
             if node.encrypted {
-                return Err(ENCRYPTED.into());
+                return Err(encrypted_entry().into());
             }
             if !node.dir {
-                required = required.checked_add(node.size).ok_or(TOO_LARGE)?;
+                required = required.checked_add(node.size).ok_or_else(index_too_large)?;
             }
             pending.extend(node.children.values().copied());
         }
 
         if !dest.is_absolute() || dest.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err("請選擇有效的解壓目的資料夾".into());
+            return Err(crate::tr!("請選擇有效的解壓目的資料夾", "有効な展開先フォルダーを選択してください", "Choose a valid extraction folder").into());
         }
         let _destination_guards = hold_destination(dest)?;
-        let destination = fs::canonicalize(dest).map_err(|e| format!("無法存取解壓目的地：{e}"))?;
+        let destination = fs::canonicalize(dest).map_err(|e| crate::tf!(
+            "無法存取解壓目的地：{e}",
+            "展開先にアクセスできません。{e}",
+            "Can’t access the extraction folder. {e}"
+        ))?;
         let outputs: Vec<PathBuf> = roots
             .iter()
             .map(|&id| dest.join(self.nodes[id].name()))
             .collect();
         for output in &outputs {
             match fs::symlink_metadata(output) {
-                Ok(_) => return Err(format!("已存在同名項目，不會覆寫：{}", output.display())),
+                Ok(_) => return Err(crate::tf!(
+                    "已存在同名項目，不會覆寫：{}",
+                    "同名の項目があるため上書きしません。{}",
+                    "An item with this name already exists and will be kept. {}"
+                , output.display())),
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("無法判斷目的地是否可用：{e}")),
+                Err(e) => return Err(crate::tf!(
+                    "無法判斷目的地是否可用：{e}",
+                    "保存先が使用可能か確認できません。{e}",
+                    "Couldn’t check whether the destination is available. {e}"
+                )),
             }
         }
         if model::disk_space(dest).is_some_and(|(free, _)| free < required) {
-            return Err("目的磁碟可用空間不足".into());
+            return Err(crate::tr!(
+                "目的磁碟可用空間不足",
+                "保存先ドライブの空き容量が不足しています",
+                "Not enough space on the destination drive"
+            ).into());
         }
         let mut stage = Stage::create(&destination)?;
         self.unpack_into(&stage.path, folder, &selected_nodes)?;
@@ -369,9 +445,9 @@ impl Archive {
             let path = node
                 .relative
                 .strip_prefix(&base.relative)
-                .map_err(|_| INVALID)?;
+                .map_err(|_| invalid_archive_path())?;
             if path.as_os_str().is_empty() {
-                return Err(INVALID.into());
+                return Err(invalid_archive_path().into());
             }
             Ok(stage.join(path))
         };
@@ -381,7 +457,11 @@ impl Archive {
             if selected[id] && node.dir {
                 let path = output(node)?;
                 fs::create_dir(&path)
-                    .map_err(|e| format!("無法建立資料夾「{}」：{e}", node.relative.display()))?;
+                    .map_err(|e| crate::tf!(
+                        "無法建立資料夾「{}」：{e}",
+                        "フォルダー「{}」を作成できません。{e}",
+                        "Couldn’t create folder “{}”. {e}"
+                    , node.relative.display()))?;
                 folders.push(pin_directory(&path)?);
             }
         }
@@ -398,14 +478,18 @@ impl Archive {
                 .share_mode(0)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
                 .open(output(node)?)
-                .map_err(|e| format!("無法建立檔案「{}」：{e}", node.relative.display()))?;
+                .map_err(|e| crate::tf!("無法建立檔案「{}」：{e}", "ファイル「{}」を作成できません。{e}", "Couldn’t create file “{}”. {e}", node.relative.display()))?;
             if reader.copy_to(&mut file, node.size)? != node.size {
-                return Err(format!("解壓資料長度不符：{}", node.relative.display()));
+                return Err(crate::tf!("解壓資料長度不符：{}", "展開したデータの長さが一致しません。{}", "Extracted data length mismatch. {}", node.relative.display()));
             }
-            file.flush().map_err(|e| format!("無法完成解壓寫入：{e}"))?;
+            file.flush().map_err(|e| crate::tf!(
+                "無法完成解壓寫入：{e}",
+                "展開したデータの書き込みを完了できません。{e}",
+                "Couldn’t finish writing extracted data. {e}"
+            ))?;
         }
         if reader.next()?.is_some() {
-            return Err(CHANGED.into());
+            return Err(archive_changed().into());
         }
         Ok(())
     }
@@ -418,13 +502,23 @@ fn pin_directory(path: &Path) -> Result<File, String> {
         .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
         .open(path)
-        .map_err(|e| format!("無法開啟目的資料夾「{}」：{e}", path.display()))?;
+        .map_err(|e| crate::tf!(
+            "無法開啟目的資料夾「{}」：{e}",
+            "保存先フォルダー「{}」を開けません。{e}",
+            "Couldn’t open destination folder “{}”. {e}"
+        , path.display()))?;
     let meta = handle
         .metadata()
-        .map_err(|e| format!("無法讀取目的資料夾資訊：{e}"))?;
+        .map_err(|e| crate::tf!(
+            "無法讀取目的資料夾資訊：{e}",
+            "保存先フォルダーの情報を読み取れません。{e}",
+            "Couldn’t read destination folder information. {e}"
+        ))?;
     if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        return Err(format!(
+        return Err(crate::tf!(
             "解壓路徑不可經過連結或重新解析點：{}",
+            "展開先のパスにリンクや再解析ポイントは使用できません。{}",
+            "Extraction paths can’t pass through links or reparse points. {}",
             path.display()
         ));
     }
@@ -451,12 +545,20 @@ impl Publication {
             .share_mode(FILE_SHARE_READ.0)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(&staged)
-            .map_err(|e| format!("無法移出解壓暫存項目：{e}"))?;
+            .map_err(|e| crate::tf!(
+                "無法移出解壓暫存項目：{e}",
+                "展開した一時項目を移動できません。{e}",
+                "Couldn’t move the extracted item out of temporary storage. {e}"
+            ))?;
         let meta = file
             .metadata()
-            .map_err(|e| format!("無法讀取解壓項目資訊：{e}"))?;
+            .map_err(|e| crate::tf!(
+                "無法讀取解壓項目資訊：{e}",
+                "展開した項目の情報を読み取れません。{e}",
+                "Couldn’t read extracted item information. {e}"
+            ))?;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-            return Err(INVALID.into());
+            return Err(invalid_archive_path().into());
         }
         Ok(Self {
             file,
@@ -468,7 +570,11 @@ impl Publication {
     fn rename_to(&self, path: &Path) -> Result<(), String> {
         let name: Vec<u16> = path.as_os_str().encode_wide().collect();
         if name.len() >= 32767 || name.contains(&0) {
-            return Err("解壓目的地路徑過長或無效".into());
+            return Err(crate::tr!(
+                "解壓目的地路徑過長或無效",
+                "展開先のパスが長すぎるか無効です",
+                "The extraction path is too long or invalid"
+            ).into());
         }
         let bytes = name.len() * size_of::<u16>();
         // FILE_RENAME_INFO has a variable-length UTF-16 tail. A zeroed,
@@ -492,7 +598,11 @@ impl Publication {
                 len as u32,
             )
         }
-        .map_err(|e| format!("無法移到「{}」，不會覆寫既有項目：{e}", path.display()))
+        .map_err(|e| crate::tf!(
+            "無法移到「{}」，不會覆寫既有項目：{e}",
+            "「{}」へ移動できません。既存の項目は上書きしません。{e}",
+            "Couldn’t move to “{}”. Existing items will be kept. {e}"
+        , path.display()))
     }
 }
 
@@ -522,17 +632,25 @@ impl Stage {
                     });
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("無法建立解壓暫存資料夾：{e}")),
+                Err(e) => return Err(crate::tf!(
+                    "無法建立解壓暫存資料夾：{e}",
+                    "展開用の一時フォルダーを作成できません。{e}",
+                    "Couldn’t create a temporary extraction folder. {e}"
+                )),
             }
         }
-        Err("無法取得獨立的解壓暫存資料夾".into())
+        Err(crate::tr!(
+            "無法取得獨立的解壓暫存資料夾",
+            "展開用の固有の一時フォルダーを確保できません",
+            "Couldn’t reserve a unique temporary extraction folder"
+        ).into())
     }
 
     fn publish(&mut self, destination: &Path, outputs: &[PathBuf]) -> Result<(), String> {
         let _pin = pin_directory(&self.path)?;
         let mut batch = Vec::with_capacity(outputs.len());
         for output in outputs {
-            let name = output.file_name().ok_or(INVALID)?;
+            let name = output.file_name().ok_or_else(invalid_archive_path)?;
             batch.push(Publication::prepare(
                 self.path.join(name),
                 destination.join(name),
@@ -542,8 +660,10 @@ impl Stage {
             if let Err(mut error) = current.rename_to(&current.target) {
                 for prior in batch[..index].iter().rev() {
                     if prior.rename_to(&prior.staged).is_err() {
-                        error.push_str(&format!(
+                        error.push_str(&crate::tf!(
                             "。未能移回暫存，已保留「{}」",
+                            "。一時フォルダーに戻せなかったため「{}」を残しました",
+                            ". Couldn’t move back to temporary storage. Kept “{}”",
                             prior.target.display()
                         ));
                     }

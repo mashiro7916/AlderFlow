@@ -99,7 +99,7 @@ impl Browser {
             Modal::Address(p) => {
                 let raw = v.trim().trim_matches('"');
                 if raw.is_empty() {
-                    self.problem = "請輸入資料夾路徑".into();
+                    self.problem = crate::tr!("請輸入資料夾路徑", "フォルダーのパスを入力してください", "Enter a folder path").into();
                     cx.notify();
                     return;
                 }

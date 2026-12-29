@@ -82,13 +82,29 @@ impl Browser {
 
     fn update_blocker(&self, cx: &App) -> Option<&'static str> {
         if self.pending != 0 || self.menu_busy || self.lock_panel.busy {
-            Some("仍有背景工作在進行，請等工作完成後再更新。")
+            Some(crate::tr!(
+                "仍有背景工作在進行，請等工作完成後再更新。",
+                "バックグラウンド処理が完了してから更新してください。",
+                "Wait for background tasks to finish before updating."
+            ))
         } else if self.space.running() {
-            Some("空間分析或索引工作尚未結束，請等工作完成後再更新。")
+            Some(crate::tr!(
+                "空間分析或索引工作尚未結束，請等工作完成後再更新。",
+                "容量分析またはインデックス処理が完了してから更新してください。",
+                "Wait for disk usage analysis or indexing to finish before updating."
+            ))
         } else if cx.windows().len() > 1 {
-            Some("請先關閉其他 AlderFlow 視窗，再從這個視窗更新。")
+            Some(crate::tr!(
+                "請先關閉其他 AlderFlow 視窗，再從這個視窗更新。",
+                "他の AlderFlow ウィンドウをすべて閉じてから、このウィンドウで更新してください。",
+                "Close all other AlderFlow windows, then update from this window."
+            ))
         } else if self.settings.original.as_ref().is_some_and(|s| *s != self.integration) {
-            Some("Windows 整合有尚未套用的變更，請先套用或捨棄後再更新。")
+            Some(crate::tr!(
+                "Windows 整合有尚未套用的變更，請先套用或捨棄後再更新。",
+                "Windows 連携の変更を適用または破棄してから更新してください。",
+                "Apply or discard pending Windows integration changes before updating."
+            ))
         } else {
             None
         }
@@ -147,7 +163,11 @@ impl Browser {
                 }
                 let result = result.and_then(|staged| {
                     this.snapshot(cx).write()
-                        .map_err(|e| format!("無法儲存目前設定，已停止更新。{e}"))?;
+                        .map_err(|e| crate::tf!(
+                            "無法儲存目前設定，已停止更新。{e}",
+                            "現在の設定を保存できないため、更新を中止しました。{e}",
+                            "Couldn’t save current settings. The update stopped. {e}"
+                        ))?;
                     staged.launch()
                 });
                 match result {
@@ -165,11 +185,11 @@ impl Browser {
     pub(super) fn version_preferences(&self, cx: &Cx) -> Div {
         use UpdateState::*;
         let profile = if crate::storage::portable() {
-            "攜帶版"
+            crate::tr!("攜帶版", "ポータブル版", "Portable")
         } else if crate::storage::installed() {
-            "安裝版"
+            crate::tr!("安裝版", "インストール版", "Installed")
         } else {
-            "本機執行檔"
+            crate::tr!("本機執行檔", "ローカル実行ファイル", "Local executable")
         };
         let version = github::VERSION;
         let installed = Channel::installed();
@@ -182,21 +202,32 @@ impl Browser {
             .child(div().flex_1().min_w_0()
                 .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD)
                     .child(format!("AlderFlow  v{version}")))
-                .child(minor(format!("目前執行{}　·　Windows x64　·　{profile}", installed.label())).mt_1()));
+                .child(minor(crate::tf!(
+                    "目前執行{}　·　Windows x64　·　{profile}",
+                    "実行中のバージョン　{}　·　Windows x64　·　{profile}",
+                    "Running {} · Windows x64 · {profile}", installed.label())).mt_1()));
         if !matches!(state, Checking(_) | Downloading { .. }) {
             let label = match state {
-                Failed(_) => "重試",
-                Offered(_) => "重新檢查",
-                _ => "檢查更新",
+                Failed(_) => crate::tr!("重試", "再試行", "Retry"),
+                Offered(_) => crate::tr!("重新檢查", "再確認", "Check again"),
+                _ => crate::tr!("檢查更新", "更新を確認", "Check for updates"),
             };
             header = header.child(modal_action("check-version", None)
                 .child(label)
                 .on_click(cx.listener(|this, _, _, cx| this.check_version(cx))));
         }
         let mut channels = line().w_full().gap_2().pt_3()
-            .child(div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).child("更新頻道"));
+            .child(div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).child(crate::tr!(
+                "更新頻道",
+                "更新チャネル",
+                "Update channel"
+            )));
         if state.downloading() {
-            channels = channels.child(minor(format!("{target}（下載期間無法變更）")));
+            channels = channels.child(minor(crate::tf!(
+                "{target}（下載期間無法變更）",
+                "{target}（ダウンロード中は変更できません）",
+                "{target} (locked during download)"
+            )));
         } else {
             for (i, option) in [Channel::Stable, Channel::Develop].into_iter().enumerate() {
                 channels = channels.child(
@@ -207,20 +238,47 @@ impl Browser {
         }
         let mut body = div().p_2().pt_4().child(header).child(channels);
         if channel == Channel::Develop {
-            body = body.child(message("開發版提供測試中的功能，可能較不穩定。", SECONDARY).mt_2());
+            body = body.child(message(crate::tr!(
+                "開發版提供測試中的功能，可能較不穩定。",
+                "開発版にはテスト中の機能が含まれるため、動作が不安定な場合があります。",
+                "Development builds include experimental features and may be less stable."
+            ), SECONDARY).mt_2());
         }
         let mut status = div().w_full().pt_3();
         status = match state {
-            Idle => status.child(message(format!("按「檢查更新」查詢最新{target}。確認後才會下載並重新啟動。"), MUTED)),
-            Checking(_) => status.child(message(format!("正在向 GitHub 查詢最新{target}…"), TEAL)),
-            NoRelease => status.child(message(format!("目前尚未發布{target}。"), SECONDARY)),
-            Current => status.child(message(format!("目前已是最新{target}。"), SUCCESS)),
+            Idle => status.child(message(crate::tf!(
+                "按「檢查更新」查詢最新{target}。確認後才會下載並重新啟動。",
+                "「更新を確認」で最新の{target}を確認できます。ダウンロードと再起動は承認後に行います。",
+                "Click “Check for updates” to find the latest {target} release. Download and restart require your confirmation."
+            ), MUTED)),
+            Checking(_) => status.child(message(crate::tf!(
+                "正在向 GitHub 查詢最新{target}…",
+                "GitHub で最新の{target}を確認しています…",
+                "Checking GitHub for the latest {target} release…"
+            ), TEAL)),
+            NoRelease => status.child(message(crate::tf!(
+                "目前尚未發布{target}。",
+                "{target}はまだ公開されていません。",
+                "No releases on the {target} channel yet."
+            ), SECONDARY)),
+            Current => status.child(message(crate::tf!(
+                "目前已是最新{target}。",
+                "最新の{target}を使用しています。",
+                "You’re running the latest {target} release."
+            ), SUCCESS)),
             Failed(reason) => status.child(message(reason.clone(), RED)),
             Downloading { release, percent, .. } => {
                 let title = if *percent == 100 {
-                    "正在核對檔案並準備重新啟動…".to_owned()
+                    crate::tr!(
+                        "正在核對檔案並準備重新啟動…",
+                        "ファイルを確認し、再起動の準備をしています…",
+                        "Checking files and preparing to restart…"
+                    ).to_owned()
                 } else {
-                    format!("正在下載{target} v{}　{}%　共 {}", release.version, percent, format_bytes(release.size))
+                    crate::tf!(
+                        "正在下載{target} v{}　{}%　共 {}",
+                        "{target} v{} をダウンロード中　{}%　合計 {}",
+                        "Downloading {target} v{} · {}% of {}", release.version, percent, format_bytes(release.size))
                 };
                 status.child(message(title, TEAL))
                     .child(div().mt_3().w_full().h(px(6.)).rounded_full().overflow_hidden()
@@ -231,7 +289,7 @@ impl Browser {
                 let blocked = self.update_blocker(cx);
                 let mut actions = line().gap_2().mt_3().child(
                     modal_action("update-later", None)
-                        .child("稍後再說")
+                        .child(crate::tr!("稍後再說", "後で", "Later"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.settings.update = Idle;
                             cx.notify();
@@ -239,29 +297,52 @@ impl Browser {
                 );
                 if blocked.is_none() {
                     actions = actions.child(modal_action("update-start", Some(TEAL))
-                        .child(if switching { "下載並切換版本" } else { "下載並重新啟動" })
+                        .child(if switching { crate::tr!("下載並切換版本", "ダウンロードして切り替え", "Download and switch") } else { crate::tr!(
+                            "下載並重新啟動",
+                            "ダウンロードして再起動",
+                            "Download and restart"
+                        ) })
                         .on_click(cx.listener(|this, _, _, cx| this.download_version(cx))));
                 }
                 let question = if switching {
-                    format!("要從{} v{version} 切換至{target} v{} 嗎？", installed.label(), release.version)
+                    crate::tf!(
+                        "要從{} v{version} 切換至{target} v{} 嗎？",
+                        "{} v{version} から{target} v{} に切り替えますか？",
+                        "Switch from {} v{version} to {target} v{}?", installed.label(), release.version)
                 } else {
-                    format!("要更新至{target} v{} 嗎？", release.version)
+                    crate::tf!("要更新至{target} v{} 嗎？", "{target} v{} に更新しますか？", "Update to {target} v{}?", release.version)
                 };
                 status = status
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(question))
                     .when(switching && channel == Channel::Stable, |d| {
-                        d.child(message("穩定版的版本號可能較低。較舊的版本可能無法從設定切回開發版。", SECONDARY).mt_2())
+                        d.child(message(crate::tr!(
+                            "穩定版的版本號可能較低。較舊的版本可能無法從設定切回開發版。",
+                            "安定版のバージョン番号が低い場合があります。古いバージョンでは設定から開発版に戻せないことがあります。",
+                            "Stable may have a lower version number. Older versions may not let you switch back to Development in Settings."
+                        ), SECONDARY).mt_2())
                     })
-                    .child(message(format!("下載大小 {}。更新會重新啟動 AlderFlow，保留設定、索引和 Windows 整合。", format_bytes(release.size)), MUTED).mt_2())
-                    .when(!self.basket.is_empty(), |d| d.child(message("重新啟動會清空暫存籃清單，原始檔案不受影響。", SECONDARY).mt_1()));
+                    .child(message(crate::tf!(
+                        "下載大小 {}。更新會重新啟動 AlderFlow，保留設定、索引和 Windows 整合。",
+                        "ダウンロードサイズは {} です。AlderFlow は再起動し、設定、インデックス、Windows 連携は保持されます。",
+                        "The download is {}. AlderFlow will restart and keep your settings, indexes and Windows integration.", format_bytes(release.size)), MUTED).mt_2())
+                    .when(!self.basket.is_empty(), |d| d.child(message(crate::tr!(
+                        "重新啟動會清空暫存籃清單，原始檔案不受影響。",
+                        "再起動するとバスケットの一覧が空になります。元のファイルは残ります。",
+                        "Restarting clears the Basket list. Your original files stay in place."
+                    ), SECONDARY).mt_1()));
                 if let Some(reason) = blocked {
                     status = status.child(message(reason, RED).mt_2());
                 }
                 status = status.child(actions);
-                if !release.notes.trim().is_empty() {
+                let notes = release.notes.text(self.prefs.language);
+                if !notes.trim().is_empty() {
                     status = status
-                        .child(div().mt_4().mb_1().font_weight(FontWeight::SEMIBOLD).child("更新內容"))
-                        .child(message(release.notes.clone(), SECONDARY).overflow_hidden());
+                        .child(div().mt_4().mb_1().font_weight(FontWeight::SEMIBOLD).child(crate::tr!(
+                            "更新內容",
+                            "更新内容",
+                            "Release notes"
+                        )))
+                        .child(message(notes.to_owned(), SECONDARY).overflow_hidden());
                 }
                 status
             }

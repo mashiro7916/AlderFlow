@@ -25,6 +25,7 @@ jobs:
       tag: ${{ steps.bump.outputs.tag || steps.manual.outputs.tag }}
       sha: ${{ steps.bump.outputs.sha || steps.manual.outputs.sha }}
       publish: ${{ steps.release.outputs.publish }}
+      pr: ${{ steps.bump.outputs.pr }}
     steps:
       # Never check out the PR head with write access. Read main after any queue wait.
       - uses: actions/checkout@v4
@@ -70,6 +71,41 @@ jobs:
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
+
+  notes:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Read the merged PR's Release Notes or this push's commit messages
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.prepare.outputs.pr }}
+        run: python3 .github/scripts/release_notes.py collect
+      - name: Install translation tools only for missing languages
+        if: steps.source.outputs.translate == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/notes-venv"
+          source "$RUNNER_TEMP/notes-venv/bin/activate"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+          python -m pip install transformers==4.56.2 sentencepiece==0.2.1 opencc-python-reimplemented==0.1.7
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+      - name: Prepare Traditional Chinese, Japanese and English release notes
+        run: python3 .github/scripts/release_notes.py render
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alderflow-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 1
 
   build:
     needs: prepare
@@ -139,7 +175,7 @@ jobs:
             發佈版/AlderFlow-Portable-x64.zip
 
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, notes]
     runs-on: windows-2022
     permissions:
       contents: write
@@ -147,6 +183,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: alderflow-windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: alderflow-notes
       - name: Publish GitHub release
         shell: pwsh
         env:
@@ -155,8 +194,7 @@ jobs:
         run: |
           $assets = @('AlderFlow-Update-x64.exe', 'AlderFlow-Setup-x64.exe', 'AlderFlow-Portable-x64.zip')
           if ($env:GITHUB_REF -ceq 'refs/heads/develop') {
-            $notes = "Development build from develop at $env:GITHUB_SHA. For testing before promotion to main."
-            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --notes $notes --title "AlderFlow $env:RELEASE_TAG (develop)" @assets
+            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --notes-file release-notes.md --title "AlderFlow $env:RELEASE_TAG (develop)" @assets
           } else {
-            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "AlderFlow $env:RELEASE_TAG" @assets
+            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --notes-file release-notes.md --title "AlderFlow $env:RELEASE_TAG" @assets
           }

@@ -1,3 +1,12 @@
+type UiLabel = (&'static str, &'static str);
+
+// For controls keyed by their original caption, only the displayed text changes.
+macro_rules! ui_label {
+    ($zh:literal, $ja:literal, $en:literal) => {
+        ($zh, crate::tr!($zh, $ja, $en))
+    };
+}
+
 mod basket_view;
 mod history_view;
 mod integration_view;
@@ -115,47 +124,47 @@ fn tip(s: impl Into<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'sta
     let text = s.into();
     move |_, cx| cx.new(|_| Hint(text.clone())).into()
 }
-fn desc(c: Cmd) -> (&'static str, &'static str, &'static str) {
+fn desc(c: Cmd) -> (&'static str, UiLabel, &'static str) {
     use Cmd::*;
     match c {
-        FolderTree => ("\u{e8b7}", "資料夾樹", ""),
-        QueryLocks => ("\u{e72e}", "查詢檔案占用", ""),
-        Compress => ("\u{f012}", "壓縮成 ZIP", ""),
-        Extract => ("\u{e896}", "解壓縮至…", ""),
-        Timeline => ("\u{e81c}", "操作紀錄", "Ctrl+Shift+H"),
-        Undo => ("\u{e7a7}", "復原", "Ctrl+Z"),
-        Collect => ("\u{e710}", "加入暫存籃", "Ctrl+B"),
-        ShowBasket => ("\u{e7bf}", "暫存籃", "Ctrl+Shift+B"),
-        Back => ("\u{e72b}", "上一頁", "Alt+←"),
-        Forward => ("\u{e72a}", "下一頁", "Alt+→"),
-        Up => ("\u{e74a}", "上一層", "Alt+↑"),
-        Reload => ("\u{e72c}", "重新整理", "F5"),
-        Address => ("\u{e70f}", "輸入路徑", "Ctrl+L"),
-        Search => ("\u{e721}", "搜尋此資料夾", "Ctrl+F"),
-        ClearQuery => ("\u{e711}", "結束搜尋", "Esc"),
-        Tab => ("\u{e710}", "新增分頁", "Ctrl+T"),
-        Close => ("\u{e711}", "關閉分頁", "Ctrl+W"),
-        Pin => ("\u{e734}", "收藏目前資料夾", "Ctrl+D"),
-        Swap => ("\u{e8ab}", "交換左右欄", ""),
-        New => ("\u{e8f4}", "新增資料夾", "Ctrl+Shift+N"),
-        Rename => ("\u{e8ac}", "重新命名", "F2"),
-        Copy => ("\u{e8c8}", "複製", "Ctrl+C"),
-        Cut => ("\u{e8c6}", "剪下", "Ctrl+X"),
-        Paste => ("\u{e77f}", "貼上", "Ctrl+V"),
-        Delete => ("\u{e74d}", "移到資源回收筒", "Del"),
-        SelectAll => ("\u{e8b3}", "全選", "Ctrl+A"),
-        Open => ("\u{e8e5}", "開啟", "Enter"),
-        Preview => ("\u{e890}", "預覽", "Space"),
-        Properties => ("\u{e946}", "內容", "Alt+Enter"),
-        FullPath => ("\u{e71b}", "複製完整路徑", "Ctrl+Shift+C"),
-        ToOther => ("\u{e8c8}", "複製到對側", "F8"),
-        MoveOther => ("\u{e8de}", "移到對側", "F6"),
-        Split => ("\u{e89f}", "雙欄", "F9"),
-        Hidden => ("\u{ed1a}", "隱藏項目", "Ctrl+H"),
-        Explorer => ("\u{e8da}", "在檔案總管開啟", ""),
-        NewFromSelection => ("\u{e8a7}", "在新分頁開啟", ""),
-        Parent => ("\u{e838}", "開啟所在位置", ""),
-        OtherHere => ("\u{e8b5}", "在對側開啟目前位置", ""),
+        FolderTree => ("\u{e8b7}", ui_label!("資料夾樹", "フォルダーツリー", "Folder tree"), ""),
+        QueryLocks => ("\u{e72e}", ui_label!("查詢檔案占用", "使用中のアプリを確認", "Check file locks"), ""),
+        Compress => ("\u{f012}", ui_label!("壓縮成 ZIP", "ZIP に圧縮", "Compress to ZIP"), ""),
+        Extract => ("\u{e896}", ui_label!("解壓縮至…", "展開先を選択…", "Extract to…"), ""),
+        Timeline => ("\u{e81c}", ui_label!("操作紀錄", "操作履歴", "History"), "Ctrl+Shift+H"),
+        Undo => ("\u{e7a7}", ui_label!("復原", "元に戻す", "Undo"), "Ctrl+Z"),
+        Collect => ("\u{e710}", ui_label!("加入暫存籃", "バスケットに追加", "Add to basket"), "Ctrl+B"),
+        ShowBasket => ("\u{e7bf}", ui_label!("暫存籃", "バスケット", "Basket"), "Ctrl+Shift+B"),
+        Back => ("\u{e72b}", ui_label!("上一頁", "戻る", "Back"), "Alt+←"),
+        Forward => ("\u{e72a}", ui_label!("下一頁", "進む", "Forward"), "Alt+→"),
+        Up => ("\u{e74a}", ui_label!("上一層", "上へ", "Up"), "Alt+↑"),
+        Reload => ("\u{e72c}", ui_label!("重新整理", "更新", "Refresh"), "F5"),
+        Address => ("\u{e70f}", ui_label!("輸入路徑", "パスを入力", "Enter path"), "Ctrl+L"),
+        Search => ("\u{e721}", ui_label!("搜尋此資料夾", "このフォルダーを検索", "Search this folder"), "Ctrl+F"),
+        ClearQuery => ("\u{e711}", ui_label!("結束搜尋", "検索を終了", "Close search"), "Esc"),
+        Tab => ("\u{e710}", ui_label!("新增分頁", "新しいタブ", "New tab"), "Ctrl+T"),
+        Close => ("\u{e711}", ui_label!("關閉分頁", "タブを閉じる", "Close tab"), "Ctrl+W"),
+        Pin => ("\u{e734}", ui_label!("收藏目前資料夾", "お気に入りに追加", "Add to favorites"), "Ctrl+D"),
+        Swap => ("\u{e8ab}", ui_label!("交換左右欄", "左右を入れ替え", "Swap panes"), ""),
+        New => ("\u{e8f4}", ui_label!("新增資料夾", "新しいフォルダー", "New folder"), "Ctrl+Shift+N"),
+        Rename => ("\u{e8ac}", ui_label!("重新命名", "名前の変更", "Rename"), "F2"),
+        Copy => ("\u{e8c8}", ui_label!("複製", "コピー", "Copy"), "Ctrl+C"),
+        Cut => ("\u{e8c6}", ui_label!("剪下", "切り取り", "Cut"), "Ctrl+X"),
+        Paste => ("\u{e77f}", ui_label!("貼上", "貼り付け", "Paste"), "Ctrl+V"),
+        Delete => ("\u{e74d}", ui_label!("移到資源回收筒", "ごみ箱に移動", "Move to Recycle Bin"), "Del"),
+        SelectAll => ("\u{e8b3}", ui_label!("全選", "すべて選択", "Select all"), "Ctrl+A"),
+        Open => ("\u{e8e5}", ui_label!("開啟", "開く", "Open"), "Enter"),
+        Preview => ("\u{e890}", ui_label!("預覽", "プレビュー", "Preview"), "Space"),
+        Properties => ("\u{e946}", ui_label!("內容", "プロパティ", "Properties"), "Alt+Enter"),
+        FullPath => ("\u{e71b}", ui_label!("複製完整路徑", "フルパスをコピー", "Copy full path"), "Ctrl+Shift+C"),
+        ToOther => ("\u{e8c8}", ui_label!("複製到對側", "反対側にコピー", "Copy to other pane"), "F8"),
+        MoveOther => ("\u{e8de}", ui_label!("移到對側", "反対側に移動", "Move to other pane"), "F6"),
+        Split => ("\u{e89f}", ui_label!("雙欄", "2 画面", "Split"), "F9"),
+        Hidden => ("\u{ed1a}", ui_label!("隱藏項目", "隠しファイル", "Hidden items"), "Ctrl+H"),
+        Explorer => ("\u{e8da}", ui_label!("在檔案總管開啟", "エクスプローラーで開く", "Open in File Explorer"), ""),
+        NewFromSelection => ("\u{e8a7}", ui_label!("在新分頁開啟", "新しいタブで開く", "Open in new tab"), ""),
+        Parent => ("\u{e838}", ui_label!("開啟所在位置", "保存場所を開く", "Open file location"), ""),
+        OtherHere => ("\u{e8b5}", ui_label!("在對側開啟目前位置", "反対側で同じ場所を開く", "Open here in other pane"), ""),
     }
 }
 #[derive(Clone)]
@@ -163,6 +172,14 @@ struct DragFiles(Arc<Vec<(PathBuf, bool)>>);
 impl Render for DragFiles {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         drag_preview(self.0.len())
+    }
+}
+
+fn item_count(n: usize) -> String {
+    if n == 1 {
+        crate::tr!("1 個項目", "1 項目", "1 item").to_owned()
+    } else {
+        crate::tf!("{n} 個項目", "{n} 項目", "{n} items")
     }
 }
 
@@ -175,7 +192,7 @@ fn drag_preview(count: usize) -> Div {
         .gap_2()
         .text_color(rgb(PAPER))
         .child(icon("\u{e8b7}", PAPER, 15.))
-        .child(format!("{count} 個項目"))
+        .child(item_count(count))
 }
 
 impl Render for Browser {

@@ -83,40 +83,40 @@ impl Browser {
                 } else {
                     INK
                 };
-                let label = if cmd == Hidden && self.hidden {
-                    "不顯示隱藏項目"
+                let (id, label) = if cmd == Hidden && self.hidden {
+                    ui_label!("不顯示隱藏項目", "隠し項目を非表示", "Hide hidden items")
                 } else if cmd == Hidden {
-                    "顯示隱藏項目"
+                    ui_label!("顯示隱藏項目", "隠し項目を表示", "Show hidden items")
                 } else if in_archive && cmd == ToOther {
                     if self.active == 0 {
-                        "解壓縮至右欄"
+                        ui_label!("解壓縮至右欄", "右側に展開", "Extract to right pane")
                     } else {
-                        "解壓縮至左欄"
+                        ui_label!("解壓縮至左欄", "左側に展開", "Extract to left pane")
                     }
                 } else if cmd == ToOther {
                     if self.active == 0 {
-                        "複製至右欄"
+                        ui_label!("複製至右欄", "右側にコピー", "Copy to right")
                     } else {
-                        "複製至左欄"
+                        ui_label!("複製至左欄", "左側にコピー", "Copy to left")
                     }
                 } else if cmd == MoveOther {
                     if self.active == 0 {
-                        "移至右欄"
+                        ui_label!("移至右欄", "右側に移動", "Move to right")
                     } else {
-                        "移至左欄"
+                        ui_label!("移至左欄", "左側に移動", "Move to left")
                     }
                 } else if in_archive && cmd == Extract && self.tab().selected.is_empty() {
-                    "全部解壓縮至…"
+                    ui_label!("全部解壓縮至…", "すべて展開…", "Extract all to…")
                 } else if cmd == Pin && self.pins.contains(&self.tab().path) {
-                    "移除收藏"
+                    ui_label!("移除收藏", "お気に入りから削除", "Remove from favorites")
                 } else if cmd == Rename && self.tab().selected.len() > 1 {
-                    "批次改名"
+                    ui_label!("批次改名", "一括で名前を変更", "Batch rename")
                 } else {
                     label
                 };
                 popup = popup.child(
                     line()
-                        .id(label)
+                        .id(id)
                         .rounded_md()
                         .h(px(row_h))
                         .gap(px(10.))

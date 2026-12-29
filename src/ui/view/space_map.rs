@@ -354,7 +354,7 @@ impl Browser {
                 .justify_center()
                 .text_color(rgb(MUTED))
                 .text_size(px(14.))
-                .child("這一層沒有可顯示的容量，請切換至清單查看。");
+                .child(crate::tr!("這一層沒有可顯示的容量，請切換至清單查看。", "この階層には表示できる使用量がありません。一覧に切り替えてください。", "No disk usage to show at this level. Switch to the list to see items."));
         }
         let area = Area {
             x: 0.,
@@ -380,16 +380,16 @@ impl Browser {
             let planned = self.space.plan.contains(&id);
             let percent = fraction * 100.;
             let detail = if row.dir {
-                format!("{} 個檔案  ·  {percent:.1}%", data.totals[id].files)
+                crate::tf!("{} 個檔案  ·  {percent:.1}%", "{} ファイル  ·  {percent:.1}%", "{} files  ·  {percent:.1}%", data.totals[id].files)
             } else {
-                format!("{kind}  ·  {percent:.1}%")
+                format!("{}  ·  {percent:.1}%", super::space_home::category_label(kind))
             };
             let action = if row.dir {
-                "雙擊進入資料夾"
+                crate::tr!("雙擊進入資料夾", "ダブルクリックでフォルダーを開く", "Double-click to open the folder")
             } else if row.online {
-                "僅限線上，不會自動下載"
+                crate::tr!("僅限線上，不會自動下載", "オンラインのみ。自動ダウンロードは行いません", "Online only. This item won’t download automatically.")
             } else {
-                "雙擊預覽，右鍵開啟所在位置"
+                crate::tr!("雙擊預覽，右鍵開啟所在位置", "ダブルクリックでプレビュー、右クリックで保存場所を開く", "Double-click to preview, right-click to open the containing folder")
             };
             let hint = format!(
                 "{}\n{}  ·  {detail}\n{action}",
@@ -414,10 +414,9 @@ impl Browser {
                 data.totals.get(id).is_some_and(|t| t.bytes > 0)
                     && !tiles.iter().any(|tile| tile.id == Some(id))
             });
-            let label = format!("其他 {} 項", count - tiles.len());
-            let detail = format!("占本層 {:.1}%", remaining as f64 * 100. / total as f64);
-            let hint = format!(
-                "{label}  ·  {}  ·  {detail}\n清單中可查看所有項目。",
+            let label = crate::tf!("其他 {} 項", "その他 {} 件", "{} other items", count - tiles.len());
+            let detail = crate::tf!("占本層 {:.1}%", "この階層の {:.1}%", "{:.1}% of this level", remaining as f64 * 100. / total as f64);
+            let hint = crate::tf!("{label}  ·  {}  ·  {detail}\n清單中可查看所有項目。", "{label}  ·  {}  ·  {detail}\n一覧ですべての項目を確認できます。", "{label}  ·  {}  ·  {detail}\nSwitch to the list to see all items.",
                 format_bytes(remaining)
             );
             tiles.push(Tile {
@@ -502,7 +501,7 @@ impl Browser {
             return;
         };
         if row.dir && row.online {
-            self.space.error("僅限線上的資料夾不會自動下載。");
+            self.space.error(crate::tr!("僅限線上的資料夾不會自動下載。", "オンラインのみのフォルダーは自動ダウンロードされません。", "Online-only folders won’t download automatically."));
             cx.notify();
             return;
         }
@@ -524,18 +523,17 @@ impl Browser {
         let toggle = allowed && !s.running() && !s.scan_queued;
         let kind = crate::space::category(&r.path);
         let info = if r.dir {
-            format!("{} 個檔案 · {} 個子資料夾", t.files, t.dirs)
+            crate::tf!("{} 個檔案 · {} 個子資料夾", "{} ファイル · {} サブフォルダー", "{} files · {} subfolders", t.files, t.dirs)
         } else if r.online {
-            "僅限線上".into()
+            crate::tr!("僅限線上", "オンラインのみ", "Online only").into()
         } else {
             match s.sort {
                 2 => crate::space::date(r.modified),
-                3 => format!("大小 {}", format_bytes(t.logical)),
-                _ => kind.to_owned(),
+                3 => crate::tf!("大小 {}", "サイズ {}", "Size {}", format_bytes(t.logical)),
+                _ => super::space_home::category_label(kind).to_owned(),
             }
         };
-        let hint = format!(
-            "{}\n占用 {} · 大小 {} · 本層 {:.1}%\n{} · {}",
+        let hint = crate::tf!("{}\n占用 {} · 大小 {} · 本層 {:.1}%\n{} · {}", "{}\n使用量 {} · サイズ {} · この階層の {:.1}%\n{} · {}", "{}\n{} on disk · Size {} · {:.1}% of this level\n{} · {}",
             r.path.display(),
             format_bytes(t.bytes),
             format_bytes(t.logical),
@@ -573,7 +571,7 @@ impl Browser {
         row = if r.dir {
             row.child(
                 entry
-                    .tooltip(tip("進入資料夾"))
+                    .tooltip(tip(crate::tr!("進入資料夾", "フォルダーを開く", "Open folder")))
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(icon("\u{e8b7}", GOLD, 16.))
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -590,11 +588,11 @@ impl Browser {
                         14.,
                     ))
                     .tooltip(tip(if !toggle {
-                        "工作進行中，暫時無法勾選"
+                        crate::tr!("工作進行中，暫時無法勾選", "作業中は選択できません", "Selection is unavailable while a task is running")
                     } else if planned {
-                        "移出整理清單"
+                        crate::tr!("移出整理清單", "整理リストから削除", "Remove from cleanup list")
                     } else {
-                        "加入整理清單"
+                        crate::tr!("加入整理清單", "整理リストに追加", "Add to cleanup list")
                     }))
                     .when(toggle, |d| d.hover(|d| d.bg(rgb(HOVER))))
                     .when(!toggle, |d| d.opacity(0.5))
@@ -615,9 +613,9 @@ impl Browser {
                         13.,
                     ))
                     .tooltip(tip(if r.online {
-                        "僅限線上，不會自動下載"
+                        crate::tr!("僅限線上，不會自動下載", "オンラインのみ。自動ダウンロードは行いません", "Online only. This item won’t download automatically.")
                     } else {
-                        "受保護或不適合加入整理清單"
+                        crate::tr!("受保護或不適合加入整理清單", "保護されているか、整理リストの対象外です", "Protected or ineligible for the cleanup list")
                     })),
             )
         };
@@ -677,7 +675,7 @@ impl Browser {
 
     fn browse_list(&self, width: f32, cx: &Cx) -> Div {
         let s = &self.space;
-        let order = ["占用空間", "檔案數", "修改日期", "檔案大小"][s.sort as usize];
+        let order = [crate::tr!("占用空間", "使用量", "On disk"), crate::tr!("檔案數", "ファイル数", "Files"), crate::tr!("修改日期", "更新日時", "Modified"), crate::tr!("檔案大小", "ファイルサイズ", "File size")][s.sort as usize];
         let list = uniform_list(
             format!("browse-{:?}", s.folder),
             s.tree_rows.len(),
@@ -707,11 +705,11 @@ impl Browser {
                     .border_color(rgb(BORDER))
                     .bg(rgb(SUBTLE))
                     .child(
-                        minor(format!("名稱  ·  {} 項", s.tree_rows.len()))
+                        minor(crate::tf!("名稱  ·  {} 項", "名前  ·  {} 件", "Name  ·  {} items", s.tree_rows.len()))
                             .flex_1()
                             .min_w_0(),
                     )
-                    .when(width >= 415., |d| d.child(minor("本層占比")))
+                    .when(width >= 415., |d| d.child(minor(crate::tr!("本層占比", "割合", "Share"))))
                     .child(
                         line()
                             .id("browse-sort")
@@ -721,7 +719,7 @@ impl Browser {
                             .rounded_md()
                             .cursor_pointer()
                             .hover(|d| d.bg(rgb(HOVER)))
-                            .tooltip(tip("切換排序方式，地圖始終按實際占用空間繪製"))
+                            .tooltip(tip(crate::tr!("切換排序方式，地圖始終按實際占用空間繪製", "並び順を変更します。マップは常に実際の使用量に基づいて表示されます", "Change the sort order. The map always reflects size on disk.")))
                             .child(minor(order).text_color(rgb(TEAL)))
                             .child(icon("\u{e74b}", TEAL, 12.))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -762,10 +760,10 @@ impl Browser {
                     .bg(rgb(SUBTLE))
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(minor("磁碟地圖").text_color(rgb(SECONDARY)))
+                    .child(minor(crate::tr!("磁碟地圖", "ディスクマップ", "Disk map")).text_color(rgb(SECONDARY)))
                     .child(div().flex_1())
-                    .when(width >= 420., |d| d.child(minor("面積代表磁碟占用量")))
-                    .child(minor("Ctrl + 滾輪縮放"))
+                    .when(width >= 420., |d| d.child(minor(crate::tr!("面積代表磁碟占用量", "面積はディスク使用量を表します", "Area shows size on disk"))))
+                    .child(minor(crate::tr!("Ctrl + 滾輪縮放", "Ctrl + ホイールで拡大縮小", "Ctrl + scroll to zoom")))
                     .when(zoomed, |d| {
                         d.child(
                             line()
@@ -774,9 +772,9 @@ impl Browser {
                                 .rounded_md()
                                 .px_1()
                                 .hover(|d| d.bg(rgb(HOVER)))
-                                .tooltip(tip("重設縮放"))
+                                .tooltip(tip(crate::tr!("重設縮放", "ズームをリセット", "Reset zoom")))
                                 .child(
-                                    minor(format!("{:.0}%　重設", self.space.zoom * 100.))
+                                    minor(crate::tf!("{:.0}%　重設", "{:.0}%　リセット", "{:.0}%　Reset", self.space.zoom * 100.))
                                         .text_color(rgb(TEAL)),
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -801,9 +799,9 @@ impl Browser {
             .border_color(rgb(BORDER));
         let Some(id) = s.browse_selected.filter(|&i| s.data.rows.get(i).is_some()) else {
             return bar.child(minor(if width >= 610. {
-                "點選項目查看詳細資料，雙擊進入資料夾或預覽檔案。右鍵可在 AlderFlow 開啟位置。"
+                crate::tr!("點選項目查看詳細資料，雙擊進入資料夾或預覽檔案。右鍵可在 AlderFlow 開啟位置。", "クリックで詳細を表示、ダブルクリックでフォルダーを開くかファイルをプレビューします。右クリックで AlderFlow で場所を開きます。", "Click for details. Double-click to open a folder or preview a file. Right-click to open its location in AlderFlow.")
             } else {
-                "點選查看詳細資料，雙擊進入或預覽。"
+                crate::tr!("點選查看詳細資料，雙擊進入或預覽。", "クリックで詳細、ダブルクリックで開くかプレビューします。", "Click for details. Double-click to open or preview.")
             }));
         };
         let r = &s.data.rows[id];
@@ -812,9 +810,9 @@ impl Browser {
         let path = r.path.display().to_string();
         let size = format_bytes(s.data.totals[id].bytes);
         let location = if r.dir {
-            "開啟資料夾"
+            crate::tr!("開啟資料夾", "フォルダーを開く", "Open folder")
         } else {
-            "開啟位置"
+            crate::tr!("開啟位置", "場所を開く", "Open location")
         };
         bar.child(
             div()
@@ -825,7 +823,7 @@ impl Browser {
                 .text_ellipsis_start()
                 .text_size(px(12.5))
                 .text_color(rgb(TEAL))
-                .tooltip(tip(format!("{path}\n磁碟占用 {size}")))
+                .tooltip(tip(crate::tf!("{path}\n磁碟占用 {size}", "{path}\nディスク上のサイズ {size}", "{path}\n{size} on disk")))
                 .child(path),
         )
         .child(minor(size).flex_shrink_0())
@@ -834,7 +832,7 @@ impl Browser {
                 "browse-reveal",
                 "\u{e8da}",
                 if width > 690. { location } else { "" },
-                "在 AlderFlow 開啟位置",
+                crate::tr!("在 AlderFlow 開啟位置", "AlderFlow で場所を開く", "Open location in AlderFlow"),
                 !r.online || !r.dir,
             )
             .when(!r.online || !r.dir, |d| {
@@ -847,11 +845,11 @@ impl Browser {
             browse_button(
                 "browse-basket",
                 "\u{e7bf}",
-                if width > 690. { "暫存籃" } else { "" },
+                if width > 690. { crate::tr!("暫存籃", "バスケット", "Basket") } else { "" },
                 if r.online {
-                    "僅限線上，無法加入暫存籃"
+                    crate::tr!("僅限線上，無法加入暫存籃", "オンラインのみのため、バスケットに追加できません", "Online-only items can’t be added to the basket")
                 } else {
-                    "加入暫存籃"
+                    crate::tr!("加入暫存籃", "バスケットに追加", "Add to basket")
                 },
                 !r.online,
             )
@@ -867,9 +865,9 @@ impl Browser {
         )
         .when(!r.dir, |d| {
             let label = if planned {
-                "移出整理清單"
+                crate::tr!("移出整理清單", "整理リストから削除", "Remove from cleanup list")
             } else {
-                "加入整理清單"
+                crate::tr!("加入整理清單", "整理リストに追加", "Add to cleanup list")
             };
             d.child(
                 browse_button(
@@ -879,9 +877,9 @@ impl Browser {
                     if toggle {
                         label
                     } else if s.running() || s.scan_queued {
-                        "請等候目前的工作完成"
+                        crate::tr!("請等候目前的工作完成", "現在の作業が終わるまでお待ちください", "Wait for the current task to finish")
                     } else {
-                        "這個檔案無法加入整理清單"
+                        crate::tr!("這個檔案無法加入整理清單", "このファイルは整理リストに追加できません", "This file can’t be added to the cleanup list")
                     },
                     toggle,
                 )
@@ -913,7 +911,7 @@ impl Browser {
             .rounded_md()
             .bg(rgb(CHROME))
             .flex_shrink_0();
-        for (i, text) in [(0u8, "並排"), (1, "清單"), (2, "地圖")] {
+        for (i, text) in [(0u8, crate::tr!("並排", "並べて表示", "Split")), (1, crate::tr!("清單", "一覧", "List")), (2, crate::tr!("地圖", "マップ", "Map"))] {
             if i == 0 && !can_split {
                 continue;
             }
@@ -946,7 +944,7 @@ impl Browser {
             .flex_shrink_0()
             .gap(px(6.))
             .child(
-                browse_button("browse-up", "\u{e74a}", "", "上一層", here.is_some()).when(
+                browse_button("browse-up", "\u{e74a}", "", crate::tr!("上一層", "上の階層へ", "Up one level"), here.is_some()).when(
                     here.is_some(),
                     |d| {
                         d.on_click(cx.listener(|this, _, _, cx| {
@@ -963,11 +961,11 @@ impl Browser {
                     "browse-home",
                     "\u{e80f}",
                     if here.is_none() || width > 560. {
-                        "所有位置"
+                        crate::tr!("所有位置", "すべての場所", "All locations")
                     } else {
                         ""
                     },
-                    "回到所有掃描位置",
+                    crate::tr!("回到所有掃描位置", "すべてのスキャン場所に戻る", "Back to all scanned locations"),
                     true,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -992,8 +990,7 @@ impl Browser {
                     .id("browse-total")
                     .flex_shrink_0()
                     .mr_1()
-                    .tooltip(tip(format!(
-                        "{} 個檔案 · {} 個資料夾\n磁碟占用 {} · 檔案大小 {}",
+                    .tooltip(tip(crate::tf!("{} 個檔案 · {} 個資料夾\n磁碟占用 {} · 檔案大小 {}", "{} ファイル · {} フォルダー\nディスク使用量 {} · ファイルサイズ {}", "{} files · {} folders\n{} on disk · File size {}",
                         total.files,
                         total.dirs,
                         format_bytes(total.bytes),
@@ -1024,7 +1021,7 @@ impl Browser {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(minor("這個資料夾沒有已掃描的項目。")),
+                    .child(minor(crate::tr!("這個資料夾沒有已掃描的項目。", "このフォルダーにスキャン済みの項目はありません。", "This folder has no scanned items."))),
             );
         }
         let mut panes = line()
@@ -1050,7 +1047,7 @@ impl Browser {
                 .justify_center()
                 .cursor_col_resize()
                 .rounded_md()
-                .tooltip(tip("左右拖曳調整寬度"))
+                .tooltip(tip(crate::tr!("左右拖曳調整寬度", "左右にドラッグして幅を調整", "Drag left or right to resize")))
                 .when(s.browse_drag.is_some(), |d| d.bg(rgb(MINT)))
                 .hover(|d| d.bg(rgb(SOFT)))
                 .child(div().w(px(2.)).h(px(40.)).rounded_full().bg(rgb(CONTROL)))

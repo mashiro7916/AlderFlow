@@ -265,7 +265,9 @@ impl Browser {
         win.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |this, cx| {
                 if this.pending > 0 {
-                    this.error("仍有檔案工作，請在「背景工作」中繼續或取消後再關閉。");
+                    this.error(crate::tr!("仍有檔案工作，請在「背景工作」中繼續或取消後再關閉。",
+                        "ファイル操作が進行中です。完了を待つか、バックグラウンドタスクからキャンセルしてください。",
+                        "Wait for file operations to finish or cancel them in Background tasks before closing."));
                     cx.notify();
                     return false;
                 }
@@ -313,7 +315,7 @@ impl Browser {
             problem: String::new(),
             menu: None,
             crumb_menu: None,
-            status: "就緒".into(),
+            status: crate::tr!("就緒", "準備完了", "Ready").into(),
             failed: false,
             pending: 0,
             queue: tx,

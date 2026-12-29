@@ -46,11 +46,15 @@ impl Browser {
         if !enable && !had_menu && !self.menu_retry {
             self.dismiss(w, cx);
             self.info(if restore {
-                "已還原 Windows 整合設定。"
+                crate::tr!("已還原 Windows 整合設定。", "Windows 連携の設定を元に戻しました。", "Windows integration settings restored.")
             } else if self.integration.resident() {
-                "已套用 Windows 整合。關閉視窗後，可從系統匣結束 AlderFlow。"
+                crate::tr!(
+                    "已套用 Windows 整合。關閉視窗後，可從系統匣結束 AlderFlow。",
+                    "Windows 連携を適用しました。ウィンドウを閉じた後はシステムトレイから AlderFlow を終了できます。",
+                    "Windows integration applied. After closing the window, you can quit AlderFlow from the system tray."
+                )
             } else {
-                "已套用 Windows 整合設定。"
+                crate::tr!("已套用 Windows 整合設定。", "Windows 連携の設定を適用しました。", "Windows integration settings applied.")
             });
             cx.notify();
             return;
@@ -71,17 +75,41 @@ impl Browser {
                         this.dismiss(w, cx);
                         this.info(match state {
                             MenuResult::Registered =>
-                                "已註冊 Windows 11 右鍵選單。若第一層尚未顯示，請登出 Windows 後再登入。",
-                            MenuResult::Classic => "已啟用傳統右鍵選單。",
-                            MenuResult::Disabled if restore => "已還原 Windows 整合設定。",
-                            MenuResult::Disabled => "已關閉 AlderFlow 右鍵選單。",
+                                crate::tr!(
+                                    "已註冊 Windows 11 右鍵選單。若第一層尚未顯示，請登出 Windows 後再登入。",
+                                    "Windows 11 の右クリックメニューに登録しました。最上位に表示されない場合は、Windows からサインアウトして再度サインインしてください。",
+                                    "Windows 11 context menu registered. If it’s missing from the top level, sign out of Windows and back in."
+                                ),
+                            MenuResult::Classic => crate::tr!(
+                                "已啟用傳統右鍵選單。",
+                                "従来の右クリックメニューを有効にしました。",
+                                "Classic context menu enabled."
+                            ),
+                            MenuResult::Disabled if restore => crate::tr!(
+                                "已還原 Windows 整合設定。",
+                                "Windows 連携の設定を元に戻しました。",
+                                "Windows integration settings restored."
+                            ),
+                            MenuResult::Disabled => crate::tr!(
+                                "已關閉 AlderFlow 右鍵選單。",
+                                "AlderFlow の右クリックメニューを無効にしました。",
+                                "AlderFlow context menu disabled."
+                            ),
                         });
                     }
                     Err(reason) => {
                         let note = if enable {
-                            "已套用傳統選單，但未完成 Windows 11 第一層選單註冊。可按「重試註冊」。"
+                            crate::tr!(
+                                "已套用傳統選單，但未完成 Windows 11 第一層選單註冊。可按「重試註冊」。",
+                                "従来のメニューを適用しましたが、Windows 11 の最上位メニューへの登録は未完了です。「登録を再試行」を押してください。",
+                                "The classic menu is enabled, but Windows 11 top-level registration is incomplete. Click “Retry registration”."
+                            )
                         } else {
-                            "已關閉選單，但未完整移除擴充套件。可按「重試移除」。"
+                            crate::tr!(
+                                "已關閉選單，但未完整移除擴充套件。可按「重試移除」。",
+                                "メニューを無効にしましたが、拡張機能の削除は未完了です。「削除を再試行」を押してください。",
+                                "The menu is disabled, but the extension wasn’t fully removed. Click “Retry removal”."
+                            )
                         };
                         this.integration_notice = format!("{note}\n{reason}");
                     }
@@ -251,7 +279,11 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 if h.update(app, |this, w, cx| {
                                     if this.pending > 0 || !this.can_route() {
                                         activate_window(w);
-                                        this.error("請完成檔案工作或關閉對話框，再從系統匣結束。");
+                                        this.error(crate::tr!(
+                                            "請完成檔案工作或關閉對話框，再從系統匣結束。",
+                                            "ファイル操作を完了するかダイアログを閉じてから、システムトレイで終了してください。",
+                                            "Finish file operations or close the dialog before quitting from the system tray."
+                                        ));
                                         cx.notify();
                                         true
                                     } else {
@@ -319,8 +351,10 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 match opening.await {
                                     Ok(window) => window,
                                     Err(e) => {
-                                        crate::integration::alert(&format!(
-                                            "無法開啟 AlderFlow 視窗\n{e}"
+                                        crate::integration::alert(&crate::tf!(
+                                            "無法開啟 AlderFlow 視窗\n{e}",
+                                            "AlderFlow ウィンドウを開けません\n{e}",
+                                            "Couldn’t open the AlderFlow window.\n{e}"
                                         ));
                                         if handles.is_empty() && !host::resident() {
                                             app.update(|cx| cx.quit());

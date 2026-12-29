@@ -23,7 +23,7 @@ fn archive_for(
     };
     Archive::open(root)
         .map(|archive| Some(Arc::new(archive)))
-        .map_err(|err| format!("無法開啟壓縮檔。{err}"))
+        .map_err(|err| crate::tf!("無法開啟壓縮檔。{err}", "圧縮ファイルを開けません。{err}", "Couldn’t open the archive. {err}"))
 }
 
 // Both path navigation controls use the same immediate children and natural ordering.
@@ -117,7 +117,7 @@ impl Browser {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("選擇解壓縮目的資料夾".into()),
+            prompt: Some(crate::tr!("選擇解壓縮目的資料夾", "展開先のフォルダーを選択", "Choose a folder to extract to").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picker.await;
@@ -136,7 +136,7 @@ impl Browser {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => this.error("無法開啟資料夾選擇視窗"),
+                    _ => this.error(crate::tr!("無法開啟資料夾選擇視窗", "フォルダーの選択画面を開けません", "Couldn’t open the folder picker")),
                 }
                 cx.notify()
             });
@@ -189,7 +189,11 @@ fn image_preview(index: &Archive, path: &Path) -> Result<Arc<RenderImage>, Strin
             | "tif"
             | "tiff"
     ) {
-        return Err("此格式請先解壓縮，再使用預設應用程式開啟。".into());
+        return Err(crate::tr!(
+            "此格式請先解壓縮，再使用預設應用程式開啟。",
+            "この形式は展開してから既定のアプリで開いてください。",
+            "Extract this file first, then open it with the default app."
+        ).into());
     }
     let bytes = index.preview(path)?;
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -202,17 +206,25 @@ fn image_preview(index: &Archive, path: &Path) -> Result<Arc<RenderImage>, Strin
     reader.limits(limits);
     let mut decoder = reader
         .into_decoder()
-        .map_err(|e| format!("無法預覽圖片。{e}"))?;
+        .map_err(|e| crate::tf!("無法預覽圖片。{e}", "画像をプレビューできません。{e}", "Couldn’t preview the image. {e}"))?;
     use image::ImageDecoder;
     let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > 40_000_000
         || decoder.total_bytes() > 192 * 1024 * 1024
     {
-        return Err("圖片尺寸過大，請先解壓縮再開啟。".into());
+        return Err(crate::tr!(
+            "圖片尺寸過大，請先解壓縮再開啟。",
+            "画像が大きすぎます。展開してから開いてください。",
+            "The image is too large to preview. Extract it before opening."
+        ).into());
     }
     let orientation = decoder.orientation().ok();
     let mut image =
-        image::DynamicImage::from_decoder(decoder).map_err(|e| format!("無法解碼圖片。{e}"))?;
+        image::DynamicImage::from_decoder(decoder).map_err(|e| crate::tf!(
+            "無法解碼圖片。{e}",
+            "画像をデコードできません。{e}",
+            "Couldn’t decode the image. {e}"
+        ))?;
     if let Some(direction) = orientation {
         image.apply_orientation(direction)
     }

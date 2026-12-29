@@ -28,6 +28,7 @@ pub(super) enum NewTabSort {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
+    pub(super) language: crate::language::Language,
     pub(super) new_tab: NewTabFolder,
     pub(super) restore_tabs: bool,
     pub(super) tab_view: NewTabView,
@@ -40,6 +41,7 @@ pub(super) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            language: crate::language::Language::default(),
             new_tab: NewTabFolder::Current,
             restore_tabs: true,
             tab_view: NewTabView::Inherit,
@@ -100,7 +102,11 @@ impl Browser {
     pub(super) fn save_preferences(&mut self, cx: &mut Cx) {
         self.settings.notice = match self.snapshot(cx).write() {
             Ok(()) => String::new(),
-            Err(e) => format!("這次變更只在目前視窗生效，無法儲存設定。{e}"),
+            Err(e) => crate::tf!(
+                "這次變更只在目前視窗生效，無法儲存設定。{e}",
+                "設定を保存できません。変更はこのウィンドウでのみ有効です。{e}",
+                "Couldn’t save settings. Changes apply only to this window. {e}"
+            ),
         };
         cx.notify();
     }
@@ -112,7 +118,7 @@ impl Browser {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("選為新分頁的資料夾".into()),
+            prompt: Some(crate::tr!("選為新分頁的資料夾", "新しいタブのフォルダーに設定", "Use for new tabs").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = request.await;
@@ -131,7 +137,11 @@ impl Browser {
                     }
                     Ok(Ok(_)) => {}
                     _ => {
-                        this.settings.notice = "無法開啟資料夾選擇視窗，請再試一次。".into();
+                        this.settings.notice = crate::tr!(
+                            "無法開啟資料夾選擇視窗，請再試一次。",
+                            "フォルダーの選択画面を開けません。もう一度お試しください。",
+                            "Couldn’t open the folder picker. Try again."
+                        ).into();
                         cx.notify();
                     }
                 }

@@ -107,7 +107,7 @@ fn snapshot_calendar() -> Result<(String, i64)> {
     // Subtract days in the local calendar before converting the boundary to UTC.
     let past = ticks(&midnight)?
         .checked_sub(29 * 86400 * 10_000_000)
-        .ok_or("本機日期超出可用範圍")?;
+        .ok_or(crate::tr!("本機日期超出可用範圍", "日付が範囲外です。", "Local date is out of range."))?;
     let wall = FILETIME {
         dwLowDateTime: past as u32,
         dwHighDateTime: (past >> 32) as u32,
@@ -147,24 +147,24 @@ impl Drop for Statement<'_> {
 impl Db {
     fn connect(path: &Path, create: bool) -> Result<Self> {
         if !path.is_absolute() {
-            return Err("空間索引需要完整的資料庫路徑".into());
+            return Err(crate::tr!("空間索引需要完整的資料庫路徑", "データベースの絶対パスが必要です。", "The disk index requires an absolute database path.").into());
         }
         if create {
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("無法建立索引目錄：{e}"))?;
+                std::fs::create_dir_all(parent).map_err(|e| crate::tf!("無法建立索引目錄：{e}", "インデックスのフォルダーを作成できません。{e}", "Cannot create the index folder. {e}"))?;
             }
         } else if !exists(path)? {
-            return Err("尚未建立空間索引".into());
+            return Err(crate::tr!("尚未建立空間索引", "インデックスは未作成です。", "No disk index yet.").into());
         }
         let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
         if name.contains(&0) {
-            return Err("空間索引路徑無效".into());
+            return Err(crate::tr!("空間索引路徑無效", "インデックスのパスが無効です。", "Invalid disk index path.").into());
         }
         name.push(0);
         let mut raw = ptr::null_mut();
         let rc = unsafe { sqlite3_open16(name.as_ptr().cast(), &mut raw) };
         if raw.is_null() {
-            return Err(format!("無法開啟空間索引（SQLite {rc}）"));
+            return Err(crate::tf!("無法開啟空間索引（SQLite {rc}）", "インデックスを開けません（SQLite {rc}）。", "Cannot open the disk index (SQLite {rc})."));
         }
         let db = Self(raw);
         db.check(rc)?;
@@ -194,14 +194,14 @@ impl Db {
                              AND name NOT GLOB 'sqlite_*')",
             )? != 0
         {
-            return Err("資料庫不是支援的 AlderFlow 空間索引，已停止操作".into());
+            return Err(crate::tr!("資料庫不是支援的 AlderFlow 空間索引，已停止操作", "対応していないインデックスのため、操作を中止しました。", "Unsupported AlderFlow disk index. Operation stopped.").into());
         }
         Ok(db)
     }
 
     fn error(&self) -> String {
         let msg = unsafe { CStr::from_ptr(sqlite3_errmsg(self.0)) };
-        format!("空間索引：{}", msg.to_string_lossy())
+        crate::tf!("空間索引：{}", "インデックスのエラー：{}", "Disk index error: {}", msg.to_string_lossy())
     }
 
     fn check(&self, code: c_int) -> Result<()> {
@@ -222,7 +222,7 @@ impl Db {
             sqlite3_prepare_v2(self.0, sql.as_ptr(), -1, &mut raw, ptr::null_mut())
         })?;
         if raw.is_null() {
-            return Err("空的索引查詢".into());
+            return Err(crate::tr!("空的索引查詢", "インデックスのクエリが空です。", "Empty index query.").into());
         }
         Ok(Statement { db: self, raw })
     }
@@ -230,7 +230,7 @@ impl Db {
     fn scalar(&self, sql: &str) -> Result<i64> {
         let mut q = self.prepare(sql)?;
         if !q.step()? {
-            return Err("找不到空間索引狀態".into());
+            return Err(crate::tr!("找不到空間索引狀態", "インデックスの状態が不明です。", "Index status unavailable.").into());
         }
         Ok(q.int(0))
     }
@@ -263,7 +263,7 @@ impl Statement<'_> {
 
     fn run(&mut self) -> Result<()> {
         if self.step()? {
-            return Err("空間索引寫入結果異常".into());
+            return Err(crate::tr!("空間索引寫入結果異常", "インデックスの書き込み結果が不正です。", "Unexpected index write result.").into());
         }
         self.reset()
     }
@@ -274,7 +274,7 @@ impl Statement<'_> {
     }
 
     fn bind_path(&mut self, wide: &[u16]) -> Result<()> {
-        let bytes = c_int::try_from(std::mem::size_of_val(wide)).map_err(|_| "檔案路徑過長")?;
+        let bytes = c_int::try_from(std::mem::size_of_val(wide)).map_err(|_| crate::tr!("檔案路徑過長", "ファイルパスが長すぎます。", "File path too long."))?;
         // SQLITE_TRANSIENT copies the blob before returning, so the buffer can be reused.
         self.db.check(unsafe {
             sqlite3_bind_blob(
@@ -314,7 +314,7 @@ impl Statement<'_> {
         let raw = unsafe { sqlite3_column_blob(self.raw, 0) };
         let bytes = unsafe { sqlite3_column_bytes(self.raw, 0) };
         if raw.is_null() || !(2..=65536).contains(&bytes) || bytes % 2 != 0 {
-            return Err("索引中的檔案路徑無效".into());
+            return Err(crate::tr!("索引中的檔案路徑無效", "インデックス内のパスが無効です。", "Invalid file path in the index.").into());
         }
         let data = unsafe { std::slice::from_raw_parts(raw.cast::<u8>(), bytes as usize) };
         let wide: Vec<_> = data
@@ -322,7 +322,7 @@ impl Statement<'_> {
             .map(|b| u16::from_le_bytes([b[0], b[1]]))
             .collect();
         if wide.contains(&0) {
-            return Err("索引中的檔案路徑含有空字元".into());
+            return Err(crate::tr!("索引中的檔案路徑含有空字元", "インデックス内のパスにヌル文字があります。", "An indexed path contains a null character.").into());
         }
         Ok(Row {
             path: PathBuf::from(OsString::from_wide(&wide)),
@@ -358,7 +358,7 @@ impl Statement<'_> {
 
 fn exists(path: &Path) -> Result<bool> {
     path.try_exists()
-        .map_err(|e| format!("無法存取空間索引：{e}"))
+        .map_err(|e| crate::tf!("無法存取空間索引：{e}", "インデックスにアクセスできません。{e}", "Cannot access the disk index. {e}"))
 }
 
 const COLUMNS: &str = "path,is_dir,size,allocated,modified,volume,file_id,links,online";
@@ -400,7 +400,7 @@ unsafe extern "C" fn check_progress(ctx: Handle) -> c_int {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.control.check())) {
         Ok(Ok(())) => return 0,
         Ok(Err(e)) => state.error = Some(e),
-        Err(_) => state.error = Some("空間索引工作已中斷".into()),
+        Err(_) => state.error = Some(crate::tr!("空間索引工作已中斷", "インデックス処理が中断されました。", "Indexing was interrupted.").into()),
     }
     1
 }
@@ -448,7 +448,7 @@ fn update(db: &Db, rows: &[Row], control: &Control) -> Result<()> {
     let rev = db
         .scalar("SELECT rev FROM af_state")?
         .checked_add(1)
-        .ok_or("索引版本已達上限")?;
+        .ok_or(crate::tr!("索引版本已達上限", "インデックスのバージョンが上限に達しました。", "Index version limit reached."))?;
     // Keep only integer row IDs in the transient set. Unchanged files generate
     // no writes to the persistent index, regardless of how many snapshots exist.
     db.exec("CREATE TEMP TABLE af_seen (seq INTEGER PRIMARY KEY)")?;
@@ -478,12 +478,12 @@ fn update(db: &Db, rows: &[Row], control: &Control) -> Result<()> {
         wide.clear();
         wide.extend(row.path.as_os_str().encode_wide());
         if wide.is_empty() || wide.len() > 32768 || wide.contains(&0) {
-            return Err("無法儲存無效的檔案路徑".into());
+            return Err(crate::tr!("無法儲存無效的檔案路徑", "無効なパスは保存できません。", "Cannot save an invalid path.").into());
         }
         lookup.bind_path(&wide)?;
         let previous = if lookup.step()? {
             if lookup.int(9) == rev {
-                return Err("空間索引包含重複路徑".into());
+                return Err(crate::tr!("空間索引包含重複路徑", "インデックス内に重複したパスがあります。", "The index contains duplicate paths.").into());
             }
             Some((lookup.int(0), lookup.matches(row)))
         } else {
@@ -526,12 +526,12 @@ fn mark(db: &Db, daily: bool) -> Result<u64> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?;
-    let now = i64::try_from(now.as_millis()).map_err(|_| "快照時間無效")?;
+    let now = i64::try_from(now.as_millis()).map_err(|_| crate::tr!("快照時間無效", "スナップショットの時刻が無効です。", "Invalid snapshot time."))?;
     let last = db.scalar("SELECT coalesce(max(id),0) FROM af_marks")?;
-    let id = now.max(last.checked_add(1).ok_or("快照時間超出上限")?);
+    let id = now.max(last.checked_add(1).ok_or(crate::tr!("快照時間超出上限", "スナップショットの時刻が上限を超えています。", "Snapshot time exceeds the limit."))?);
     let rev = db.scalar("SELECT rev FROM af_state")?;
     if rev == 0 {
-        return Err("尚未儲存空間索引".into());
+        return Err(crate::tr!("尚未儲存空間索引", "インデックスは未保存です。", "Disk index not saved yet.").into());
     }
     // NULL dates are distinct in a UNIQUE index, so manual marks never replace
     // the first successful save on a given local date.
@@ -586,9 +586,9 @@ pub fn snapshots(path: &Path) -> Result<Vec<u64>> {
 fn revision(db: &Db, id: u64) -> Result<i64> {
     let mut q = db.prepare("SELECT rev FROM af_marks WHERE id=?1 AND id >= ?2")?;
     q.bind(2, snapshot_calendar()?.1)?;
-    q.bind(1, i64::try_from(id).map_err(|_| "快照時間無效")?)?;
+    q.bind(1, i64::try_from(id).map_err(|_| crate::tr!("快照時間無效", "スナップショットの時刻が無効です。", "Invalid snapshot time."))?)?;
     if !q.step()? {
-        return Err("快照已超過保存期限或不存在".into());
+        return Err(crate::tr!("快照已超過保存期限或不存在", "スナップショットは期限切れか、存在しません。", "Snapshot expired or unavailable.").into());
     }
     Ok(q.int(0))
 }
@@ -621,7 +621,7 @@ fn delta(old: Option<Row>, new: Option<Row>) -> Result<Option<(PathBuf, i64, boo
         (None, Some(b)) => (b.path, i128::from(b.allocated), true),
         (None, None) => return Ok(None),
     };
-    let bytes = i64::try_from(bytes).map_err(|_| "檔案容量差超出可表示範圍")?;
+    let bytes = i64::try_from(bytes).map_err(|_| crate::tr!("檔案容量差超出可表示範圍", "ファイルのサイズ差が範囲外です。", "File size difference is out of range."))?;
     Ok(Some((path, bytes, added)))
 }
 
@@ -636,7 +636,7 @@ pub fn changes(path: &Path, older: u64, newer: Option<u64>) -> Result<Vec<(PathB
             None => db.scalar("SELECT rev FROM af_state")?,
         };
         if a > b || newer.is_some_and(|id| id < older) {
-            return Err("請先選較舊的快照，再選較新的快照".into());
+            return Err(crate::tr!("請先選較舊的快照，再選較新的快照", "古いスナップショットを先に選択してください。", "Choose the older snapshot first.").into());
         }
         if a == b {
             return Ok(Vec::new());
@@ -695,7 +695,7 @@ pub fn clear(path: &Path) -> Result<()> {
         db.exec("DELETE FROM af_marks; DELETE FROM af_versions; UPDATE af_state SET rev=0;")
     })?;
     db.exec("VACUUM")
-        .map_err(|e| format!("已清除索引與快照，但未能回收資料庫空間：{e}"))
+        .map_err(|e| crate::tf!("已清除索引與快照，但未能回收資料庫空間：{e}", "インデックスとスナップショットは削除されましたが、データベースの領域を解放できません。{e}", "Index and snapshots cleared, but database space could not be reclaimed. {e}"))
 }
 
 pub(crate) mod features;

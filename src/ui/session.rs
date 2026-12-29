@@ -90,7 +90,7 @@ impl Session {
             .unwrap_or_default()
     }
     pub(super) fn write(&self) -> Result<(), String> {
-        let p = settings_file().ok_or("無法取得本機設定目錄")?;
+        let p = settings_file().ok_or(crate::tr!("無法取得本機設定目錄", "設定フォルダーが見つかりません。", "Cannot find the settings folder."))?;
         fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&tmp, serde_json::to_vec(self).map_err(|e| e.to_string())?)
@@ -111,6 +111,7 @@ pub(super) fn initial_panes() -> ([Pane; 2], Places, Session) {
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| home.clone());
     let mut session = Session::read();
+    session.prefs.language.set_current();
     if !session.prefs.restore_tabs {
         session.dirs = Default::default();
     }
@@ -164,7 +165,10 @@ impl Browser {
         let mut session = Session {
             portable_source: PortableSource::current(),
             theme: self.theme,
-            prefs: self.prefs.clone(),
+            prefs: Preferences {
+                language: crate::language::Language::current(),
+                ..self.prefs.clone()
+            },
             tree: self.tree_dock.snapshot(cx),
             focused: self.active,
             single: self.single,

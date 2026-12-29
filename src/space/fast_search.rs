@@ -45,7 +45,7 @@ impl NameIndex {
     pub fn build(names: &[String], stop: &AtomicBool) -> Answer<Self> {
         check(stop)?;
         if names.len() > u32::MAX as usize {
-            return Err("搜尋項目超出索引容量。".into());
+            return Err(crate::tr!("搜尋項目超出索引容量。", "検索項目が上限を超えています。", "Search results exceed the index limit.").into());
         }
         // Two passes avoid an unbounded map or per-document allocations.
         // Repeated letters/pairs in one name are written only once.
@@ -82,7 +82,7 @@ impl NameIndex {
         let mut postings = Vec::new();
         postings
             .try_reserve_exact(offsets[KEYS])
-            .map_err(|_| "記憶體不足，無法建立檔名索引。")?;
+            .map_err(|_| crate::tr!("記憶體不足，無法建立檔名索引。", "メモリ不足でファイル名インデックスを作成できません。", "Not enough memory to index file names."))?;
         postings.resize(offsets[KEYS], 0u8);
         let mut pos = offsets[..KEYS].to_vec();
         walk(&mut |k, mut n| {
@@ -205,11 +205,11 @@ impl Fuzzy {
     fn new(s: &str) -> Answer<Self> {
         let needle: Vec<_> = s.chars().collect();
         let edits = match needle.len() {
-            0 => return Err("請輸入模糊搜尋的檔名。".into()),
+            0 => return Err(crate::tr!("請輸入模糊搜尋的檔名。", "あいまい検索するファイル名を入力してください。", "Enter a file name for fuzzy search.").into()),
             1..=2 => 0,
             3..=7 => 1,
             8..=256 => 2,
-            _ => return Err("模糊搜尋每個關鍵字最多 256 字元。".into()),
+            _ => return Err(crate::tr!("模糊搜尋每個關鍵字最多 256 字元。", "あいまい検索のキーワードは 256 文字以内にしてください。", "Use at most 256 characters per fuzzy search term.").into()),
         };
         Ok(Self { needle, edits })
     }
@@ -285,9 +285,8 @@ impl Bound {
     fn parse(s: &str, duration: bool) -> Answer<Self> {
         let value = |part: &str| -> Answer<f64> {
             let bad = || {
-                format!(
-                    "{} 條件格式不正確：{s}",
-                    if duration { "片長" } else { "解析度" }
+                crate::tf!("{} 條件格式不正確：{s}", "{} の形式が正しくありません。{s}", "Invalid {} filter. {s}",
+                    if duration { crate::tr!("片長", "再生時間", "duration") } else { crate::tr!("解析度", "解像度", "resolution") }
                 )
             };
             let part = part.trim();
@@ -312,7 +311,7 @@ impl Bound {
         Ok(if let Some((a, b)) = s.split_once("..") {
             let (a, b) = (value(a)?, value(b)?);
             if b < a {
-                return Err("範圍的上限不能小於下限。".into());
+                return Err(crate::tr!("範圍的上限不能小於下限。", "上限は下限以上にしてください。", "The upper limit must be at least the lower limit.").into());
             }
             Self::Span(a, b)
         } else if let Some(v) = s.strip_prefix(">=") {
@@ -381,7 +380,7 @@ fn regex(s: &str, icase: bool) -> Answer<Regex> {
         .size_limit(2 << 20)
         .dfa_size_limit(2 << 20)
         .build()
-        .map_err(|e| format!("正規表示式無效：{e}"))
+        .map_err(|e| crate::tf!("正規表示式無效：{e}", "正規表現が無効です。{e}", "Invalid regular expression. {e}"))
 }
 
 enum Pattern {
@@ -393,7 +392,7 @@ enum Pattern {
 impl Pattern {
     fn parse(s: &str, fuzzy: bool) -> Answer<Self> {
         if s.is_empty() {
-            return Err("請輸入搜尋條件的值。".into());
+            return Err(crate::tr!("請輸入搜尋條件的值。", "検索条件の値を入力してください。", "Enter a filter value.").into());
         }
         if s.contains(['*', '?']) {
             let mut rule = String::from(r"\A");
@@ -445,13 +444,13 @@ impl Expr {
                     "codec" => {
                         let c = codec(v);
                         if c.is_empty() {
-                            return Err("請輸入編碼，例如 codec:H264。".into());
+                            return Err(crate::tr!("請輸入編碼，例如 codec:H264。", "コーデックを入力してください（例：codec:H264）。", "Enter a codec, such as codec:H264.").into());
                         }
                         Self::Media(Media::Codec(c))
                     }
                     "regex" | "re" => {
                         if v.is_empty() {
-                            return Err("請輸入正規表示式。".into());
+                            return Err(crate::tr!("請輸入正規表示式。", "正規表現を入力してください。", "Enter a regular expression.").into());
                         }
                         Self::Name(Pattern::Regex(regex(raw.split_once(':').unwrap().1, true)?))
                     }
@@ -569,7 +568,7 @@ fn tokenize(text: &str) -> Answer<Vec<Token>> {
             continue;
         }
         if tokens.len() >= MAX_TERMS {
-            return Err("搜尋條件過多，請縮小範圍。".into());
+            return Err(crate::tr!("搜尋條件過多，請縮小範圍。", "検索条件が多すぎます。", "Too many filters. Narrow the search.").into());
         }
         match head {
             '(' => {
@@ -642,10 +641,10 @@ fn tokenize(text: &str) -> Answer<Vec<Token>> {
             }
         }
         if quote {
-            return Err("搜尋詞缺少結尾的雙引號。".into());
+            return Err(crate::tr!("搜尋詞缺少結尾的雙引號。", "引用符が閉じていません。", "Missing a closing double quote.").into());
         }
         if word.is_empty() {
-            return Err("搜尋詞不能是空白引號。".into());
+            return Err(crate::tr!("搜尋詞不能是空白引號。", "引用符の中に検索語を入力してください。", "Enter a search term inside the quotes.").into());
         }
         tokens.push(if !literal && word.eq_ignore_ascii_case("AND") {
             Token::And
@@ -676,7 +675,7 @@ impl Parser {
         }
         let result = p.or(0)?;
         if p.parts.peek().is_some() {
-            return Err("多餘的右括號。".into());
+            return Err(crate::tr!("多餘的右括號。", "閉じ括弧が多すぎます。", "Unexpected closing parenthesis.").into());
         }
         Ok(result)
     }
@@ -709,7 +708,7 @@ impl Parser {
     }
     fn atom(&mut self, depth: usize) -> Answer<Expr> {
         if depth > 24 {
-            return Err("搜尋括號或排除條件的層數過多。".into());
+            return Err(crate::tr!("搜尋括號或排除條件的層數過多。", "括弧や除外条件の階層が深すぎます。", "Too many nested groups or exclusions.").into());
         }
         match self.parts.next() {
             Some(Token::Word(s, quoted)) => Expr::word(&s, quoted, self.fuzzy),
@@ -717,11 +716,11 @@ impl Parser {
             Some(Token::Open) => {
                 let expr = self.or(depth + 1)?;
                 if !matches!(self.parts.next(), Some(Token::Close)) {
-                    return Err("搜尋條件缺少右括號。".into());
+                    return Err(crate::tr!("搜尋條件缺少右括號。", "検索条件に閉じ括弧がありません。", "Missing a closing parenthesis.").into());
                 }
                 Ok(expr)
             }
-            _ => Err("缺少搜尋詞，請檢查括號和 AND、OR、NOT。".into()),
+            _ => Err(crate::tr!("缺少搜尋詞，請檢查括號和 AND、OR、NOT。", "検索語がありません。括弧と AND、OR、NOT を確認してください。", "Missing search term. Check parentheses and AND, OR, NOT.").into()),
         }
     }
 }
@@ -730,7 +729,7 @@ pub struct Query(Expr);
 impl Query {
     pub fn parse(text: &str, mode: u8) -> Answer<Self> {
         if text.len() > 8192 {
-            return Err("搜尋條件太長。".into());
+            return Err(crate::tr!("搜尋條件太長。", "検索条件が長すぎます。", "Search query too long.").into());
         }
         if mode == 2 && !text.is_empty() {
             return Ok(Self(Expr::Name(Pattern::Regex(regex(text, true)?))));

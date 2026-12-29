@@ -94,7 +94,7 @@ fn same_exe(hwnd: HWND) -> Option<u32> {
     }
 }
 fn deliver(window: HWND, request: &Request) -> Result<(), String> {
-    let pid = same_exe(window).ok_or("無法識別已開啟的 AlderFlow 視窗。")?;
+    let pid = same_exe(window).ok_or(crate::tr!("無法識別已開啟的 AlderFlow 視窗。", "既存の AlderFlow ウィンドウを識別できません。", "Cannot identify the open AlderFlow window."))?;
     unsafe {
         let sender = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -130,7 +130,7 @@ fn deliver(window: HWND, request: &Request) -> Result<(), String> {
         );
         let _ = DestroyWindow(sender);
         if sent.0 == 0 || accepted != 1 {
-            return Err("AlderFlow 未回應，請稍後再試。".into());
+            return Err(crate::tr!("AlderFlow 未回應，請稍後再試。", "AlderFlow が応答しません。後でもう一度お試しください。", "AlderFlow is not responding. Try again later.").into());
         }
     }
     Ok(())
@@ -175,7 +175,7 @@ pub fn connect(
             }
             thread::sleep(Duration::from_millis(25));
         }
-        return Err("另一個 AlderFlow 正在啟動或關閉，請稍後再試。".into());
+        return Err(crate::tr!("另一個 AlderFlow 正在啟動或關閉，請稍後再試。", "別の AlderFlow が起動中または終了中です。後でもう一度お試しください。", "Another AlderFlow instance is starting or closing. Try again later.").into());
     }
     let (tx, rx) = async_channel::bounded(128);
     let _ = SEND.set(tx);
@@ -203,7 +203,7 @@ pub fn connect(
         lock,
     };
     done.recv()
-        .map_err(|_| "Windows 整合未能啟動。".to_string())??;
+        .map_err(|_| crate::tr!("Windows 整合未能啟動。", "Windows 連携を開始できませんでした。", "Windows integration could not start.").to_string())??;
     Ok(Some((guard, rx)))
 }
 
@@ -303,10 +303,10 @@ fn tray_menu(hwnd: HWND) {
         let Ok(menu) = CreatePopupMenu() else {
             return;
         };
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("開啟 AlderFlow"));
-        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Windows 整合設定"));
+        let _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(crate::tr!("開啟 AlderFlow", "AlderFlow を開く", "Open AlderFlow")));
+        let _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(crate::tr!("Windows 整合設定", "Windows 連携の設定", "Windows integration settings")));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, 3, w!("結束 AlderFlow"));
+        let _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(crate::tr!("結束 AlderFlow", "AlderFlow を終了", "Quit AlderFlow")));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
@@ -363,7 +363,7 @@ fn tray(hwnd: HWND, add: bool) -> bool {
         for (dst, c) in data
             .szTip
             .iter_mut()
-            .zip("AlderFlow · Windows 整合".encode_utf16())
+            .zip(crate::tr!("AlderFlow · Windows 整合", "AlderFlow · Windows 連携", "AlderFlow · Windows integration").encode_utf16())
         {
             *dst = c;
         }
@@ -444,7 +444,7 @@ impl Runtime {
         self.tray = tray(hwnd, true);
         if !self.tray {
             send(Event::Warning(
-                "目前無法顯示系統匣圖示，請從 AlderFlow 的 Windows 整合設定管理背景功能。".into(),
+                crate::tr!("目前無法顯示系統匣圖示，請從 AlderFlow 的 Windows 整合設定管理背景功能。", "通知領域のアイコンを表示できません。Windows 連携設定でバックグラウンド機能を管理してください。", "Cannot show the tray icon. Manage background features in Windows integration settings.").into(),
             ));
         }
         if options.hotkey {
@@ -456,8 +456,7 @@ impl Runtime {
                     match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hotkey), module, 0) {
                         Ok(h) => self.hook = Some(h),
                         Err(e) => {
-                            send(Event::Warning(format!(
-                                "無法啟用 Win + E，Windows 保留原有行為。\n{e}"
+                            send(Event::Warning(crate::tf!("無法啟用 Win + E，Windows 保留原有行為。\n{e}", "Win + E を有効にできませんでした。Windows の動作は変更されません。\n{e}", "Could not enable Win + E. Windows kept its default behavior.\n{e}"
                             )));
                         }
                     }
@@ -489,7 +488,7 @@ impl Runtime {
                 if let Err(e) = status
                     && !cancel.load(Ordering::Acquire)
                 {
-                    send(Event::Warning(format!("檔案總管視窗轉交暫停：{e}")));
+                    send(Event::Warning(crate::tf!("檔案總管視窗轉交暫停：{e}", "エクスプローラーからの転送を一時停止しました。{e}", "Explorer handoff paused. {e}")));
                 }
             });
         }

@@ -390,7 +390,7 @@ pub fn validate_plan(
 ) -> Result<Vec<PathBuf>, String> {
     control.check()?;
     if selection.is_empty() {
-        return Err("請先選擇檔案".into());
+        return Err(crate::tr!("請先選擇檔案", "ファイルを選択してください。", "Select files first.").into());
     }
     let mut selected = HashSet::with_capacity(selection.len());
     let mut paths = Vec::with_capacity(selection.len());
@@ -399,10 +399,9 @@ pub fn validate_plan(
         if !selected.insert(i) {
             continue;
         }
-        let row = data.rows.get(i).ok_or("整理清單已失效，請重新選取檔案。")?;
+        let row = data.rows.get(i).ok_or(crate::tr!("整理清單已失效，請重新選取檔案。", "整理リストが古くなりました。ファイルを選択し直してください。", "The cleanup list is out of date. Select files again."))?;
         if !options.can_plan(row) {
-            return Err(format!(
-                "受保護、排除或無法安全整理的項目，請先移出清單。{}",
+            return Err(crate::tf!("受保護、排除或無法安全整理的項目，請先移出清單。{}", "保護対象、除外対象、または安全に処理できない項目をリストから外してください。{}", "Remove protected, excluded or unsafe items from the list first. {}",
                 row.path.display()
             ));
         }
@@ -434,7 +433,7 @@ pub fn validate_plan(
         for id in selected {
             control.check()?;
             if dups.membership.contains_key(&id) {
-                return Err("重複檔案清單已失效，請重新比對。".into());
+                return Err(crate::tr!("重複檔案清單已失效，請重新比對。", "重複ファイルのリストが古くなりました。再度比較してください。", "The duplicate list is out of date. Compare again.").into());
             }
             let row = &data.rows[id];
             crate::space::duplicates::with_source(row, |_| Ok(()))

@@ -111,17 +111,20 @@ pub(super) struct FileTicket {
 impl FileTicket {
     fn new(work: Work, plan: Option<space_app::Task>) -> Self {
         let label = match &work {
-            Work::Shell(Job::Copy(f, to)) => format!("複製 {} 項至 {}", f.len(), to.display()),
-            Work::Shell(Job::Move(f, to)) => format!("移動 {} 項至 {}", f.len(), to.display()),
-            Work::Shell(Job::Recycle(f)) => format!("移至資源回收筒 · {} 項", f.len()),
-            Work::Shell(Job::NewFolder(_, n)) => format!("建立資料夾 · {n}"),
-            Work::Shell(Job::Rename(_, n)) => format!("重新命名為 {n}"),
-            Work::Paste(..) => "智慧貼上".into(),
-            Work::Extract(..) => "解壓縮".into(),
-            Work::Archive(..) => "建立壓縮檔".into(),
-            Work::Batch(v) => format!("批次重新命名 · {} 項", v.len()),
-            Work::Undo(_) => "復原操作".into(),
-            Work::ClearHistory => "清除操作紀錄".into(),
+            Work::Shell(Job::Copy(f, to)) => crate::tf!("複製 {} 項至 {}", "{} 件を {} にコピー", "Copy {} items to {}", f.len(), to.display()),
+            Work::Shell(Job::Move(f, to)) => crate::tf!("移動 {} 項至 {}", "{} 件を {} に移動", "Move {} items to {}", f.len(), to.display()),
+            Work::Shell(Job::Recycle(f)) => crate::tf!(
+                "移至資源回收筒 · {} 項",
+                "ごみ箱に移動 · {} 件",
+                "Move to Recycle Bin · {} items", f.len()),
+            Work::Shell(Job::NewFolder(_, n)) => crate::tf!("建立資料夾 · {n}", "フォルダーを作成 · {n}", "Create folder · {n}"),
+            Work::Shell(Job::Rename(_, n)) => crate::tf!("重新命名為 {n}", "{n} に名前を変更", "Rename to {n}"),
+            Work::Paste(..) => crate::tr!("智慧貼上", "スマート貼り付け", "Smart paste").into(),
+            Work::Extract(..) => crate::tr!("解壓縮", "展開", "Extract").into(),
+            Work::Archive(..) => crate::tr!("建立壓縮檔", "圧縮ファイルを作成", "Create archive").into(),
+            Work::Batch(v) => crate::tf!("批次重新命名 · {} 項", "一括名前変更 · {} 件", "Batch rename · {} items", v.len()),
+            Work::Undo(_) => crate::tr!("復原操作", "操作を元に戻す", "Undo operation").into(),
+            Work::ClearHistory => crate::tr!("清除操作紀錄", "操作履歴を消去", "Clear activity history").into(),
         };
         let planned = plan.is_some();
         let retry = plan.map(Retry::Plan).or_else(|| Retry::for_work(&work));
@@ -218,9 +221,13 @@ impl Browser {
                         .front()
                         .is_some_and(|job| !self.space.drives_busy.disjoint(job.drives))
             {
-                "工作已排入佇列，可在「背景工作」查看或取消。"
+                crate::tr!(
+                    "工作已排入佇列，可在「背景工作」查看或取消。",
+                    "キューに追加しました。「バックグラウンドタスク」で確認やキャンセルができます。",
+                    "Task queued. View or cancel it in Background tasks."
+                )
             } else {
-                "正在處理檔案…"
+                crate::tr!("正在處理檔案…", "ファイルを処理しています…", "Processing files…")
             },
         );
         self.dispatch_files();
@@ -241,7 +248,7 @@ impl Browser {
             }
             self.jobs.files.pop_front();
             self.pending = self.jobs.files.len();
-            self.error("無法連接至檔案工作執行緒。");
+            self.error(crate::tr!("無法連接至檔案工作執行緒。", "ファイル処理用のスレッドに接続できません。", "Couldn’t connect to the file worker."));
         }
     }
     pub(super) fn cancel_file(&mut self, p: &Arc<FileProgress>, cx: &mut Cx) {
@@ -256,7 +263,7 @@ impl Browser {
         if self.jobs.files[idx].work.is_some() {
             self.jobs.files.remove(idx);
             self.pending = self.jobs.files.len();
-            self.info("已取消排隊的檔案操作。");
+            self.info(crate::tr!("已取消排隊的檔案操作。", "待機中のファイル操作をキャンセルしました。", "Queued file operation canceled."));
             self.wake_jobs(cx);
         } else if !p.started() || p.can_pause() {
             p.cancel();
@@ -319,7 +326,11 @@ impl Browser {
                     SpacePage::Plan
                 };
                 self.space_open(page, w, cx);
-                self.space.info("請重新確認目前的檔案，再執行整理。");
+                self.space.info(crate::tr!(
+                    "請重新確認目前的檔案，再執行整理。",
+                    "現在のファイルをもう一度確認してから整理を実行してください。",
+                    "Review the current files before running cleanup."
+                ));
             }
         }
         cx.notify();

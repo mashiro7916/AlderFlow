@@ -75,16 +75,20 @@ impl Browser {
         } else if let Some(n) = space::parse_size(&value) {
             n
         } else {
-            self.space.error("請輸入有效的容量，例如 50GB。");
+            self.space.error(crate::tr!(
+                "請輸入有效的容量，例如 50GB。",
+                "有効な容量を入力してください（例　50GB）。",
+                "Enter a valid size, such as 50GB."
+            ));
             cx.notify();
             return;
         };
         self.space.cfg.target = target;
         self.space.goal_expanded = false;
         self.space.info(if target == 0 {
-            "已移除釋放目標。"
+            crate::tr!("已移除釋放目標。", "解放する容量の目標を削除しました。", "Free space goal removed.")
         } else {
-            "已更新釋放目標。"
+            crate::tr!("已更新釋放目標。", "解放する容量の目標を更新しました。", "Free space goal updated.")
         });
         self.space.save();
         self.focus.focus(w, cx);
@@ -269,7 +273,7 @@ impl Browser {
             files: false,
             directories: true,
             multiple: !matches!(kind, List::Storage | List::Move),
-            prompt: Some("選擇資料夾".into()),
+            prompt: Some(crate::tr!("選擇資料夾", "フォルダーを選択", "Choose folder").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = pending.await;
@@ -286,7 +290,11 @@ impl Browser {
                                         return;
                                     }
                                     if path.starts_with(r"\\") {
-                                        this.space.error("索引請存放於本機磁碟。");
+                                        this.space.error(crate::tr!(
+                                            "索引請存放於本機磁碟。",
+                                            "インデックスはローカルドライブに保存してください。",
+                                            "Store the index on a local drive."
+                                        ));
                                         break;
                                     }
                                     let cfg = &mut this.space.cfg;
@@ -303,7 +311,11 @@ impl Browser {
                                     this.space.set_index(Catalog::default(), vec![]);
                                     this.space.saved_index = false;
                                     this.space.used = 0;
-                                    this.space.info("已切換儲存位置，正在尋找上次結果。");
+                                    this.space.info(crate::tr!(
+                                        "已切換儲存位置，正在尋找上次結果。",
+                                        "保存先を変更しました。前回の結果を検索しています。",
+                                        "Storage location changed. Looking for previous results."
+                                    ));
                                     this.space_index_info(cx);
                                     break;
                                 }
@@ -325,7 +337,11 @@ impl Browser {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => this.space.error("無法開啟資料夾選擇視窗。"),
+                    _ => this.space.error(crate::tr!(
+                        "無法開啟資料夾選擇視窗。",
+                        "フォルダーの選択画面を開けません。",
+                        "Couldn’t open the folder picker."
+                    )),
                 }
                 cx.notify()
             });
@@ -343,7 +359,11 @@ impl Browser {
             return;
         }
         if r.online {
-            self.space.error("僅限線上的項目不會自動下載。");
+            self.space.error(crate::tr!(
+                "僅限線上的項目不會自動下載。",
+                "オンラインのみの項目は自動ダウンロードされません。",
+                "Online-only items aren’t downloaded automatically."
+            ));
             cx.notify();
             return;
         }

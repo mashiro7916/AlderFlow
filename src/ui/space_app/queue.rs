@@ -74,7 +74,11 @@ impl Browser {
         }
         let s = &mut self.space;
         if s.cfg.cross && s.cfg.scope.len() < 2 {
-            s.error("只比不同位置時，請先加入至少兩個比對資料夾。");
+            s.error(crate::tr!(
+                "只比不同位置時，請先加入至少兩個比對資料夾。",
+                "異なる場所だけを比較するには、フォルダーを 2 つ以上追加してください。",
+                "Add at least two folders to compare different locations only."
+            ));
             cx.notify();
             return;
         }
@@ -117,7 +121,7 @@ impl Browser {
                 CompareStart::Missing if !s.cfg.roots.is_empty() => Task::Scan,
                 CompareStart::Missing => {
                     s.compare_queued = false;
-                    s.info("請加入要比對的資料夾。");
+                    s.info(crate::tr!("請加入要比對的資料夾。", "比較するフォルダーを追加してください。", "Add the folders to compare."));
                     return;
                 }
                 CompareStart::Now => Task::Find,
@@ -161,16 +165,20 @@ impl Browser {
         self.space.scan_queued = false;
         self.space.compare_queued = false;
         self.space.info(if space::DUPLICATE_ANALYSIS {
-            "已取消掃描排程及依賴此次掃描的比對。"
+            crate::tr!(
+                "已取消掃描排程及依賴此次掃描的比對。",
+                "待機中のスキャンとその結果を使う比較をキャンセルしました。",
+                "Canceled the queued scan and the comparison that depended on it."
+            )
         } else {
-            "已取消掃描排程。"
+            crate::tr!("已取消掃描排程。", "待機中のスキャンをキャンセルしました。", "Queued scan canceled.")
         });
         cx.notify();
     }
 
     pub(crate) fn cancel_queued_compare(&mut self, cx: &mut Cx) {
         if std::mem::take(&mut self.space.compare_queued) {
-            self.space.info("已取消比對排程。");
+            self.space.info(crate::tr!("已取消比對排程。", "待機中の比較をキャンセルしました。", "Queued comparison canceled."));
             cx.notify();
         }
     }
@@ -191,13 +199,21 @@ impl Browser {
             }
             if self.space.running() || self.conflicts(&task) {
                 self.space.scan_queued = true;
-                self.space.info("掃描已排入背景工作，可在右上角取消。");
+                self.space.info(crate::tr!(
+                    "掃描已排入背景工作，可在右上角取消。",
+                    "スキャンをバックグラウンドタスクに追加しました。右上からキャンセルできます。",
+                    "Scan queued in Background tasks. Cancel it in the upper right."
+                ));
                 cx.notify();
                 return;
             }
         }
         if self.space.running() || self.conflicts(&task) {
-            self.space.error("請等候目前的工作完成。");
+            self.space.error(crate::tr!(
+                "請等候目前的工作完成。",
+                "現在のタスクが完了するまでお待ちください。",
+                "Wait for the current task to finish."
+            ));
             cx.notify();
             return;
         }
@@ -205,14 +221,18 @@ impl Browser {
         if let Task::RecycleOne(target, other) = &task {
             if !self.space.can_delete_duplicate(*target, *other) {
                 self.space
-                    .error("比對結果已失效或沒有可保留的副本，已停止刪除。");
+                    .error(crate::tr!(
+                        "比對結果已失效或沒有可保留的副本，已停止刪除。",
+                        "比較結果が古いか、残せるコピーがないため、削除を中止しました。",
+                        "Deletion stopped because the results are outdated or no copy can be kept."
+                    ));
                 cx.notify();
                 return;
             }
             self.space.review.preview = None;
         }
         if matches!(task, Task::Find) && self.space.data.rows.is_empty() {
-            self.space.info("請選擇要比對的資料夾。");
+            self.space.info(crate::tr!("請選擇要比對的資料夾。", "比較するフォルダーを選択してください。", "Choose folders to compare."));
             cx.notify();
             return;
         }
@@ -221,7 +241,11 @@ impl Browser {
             && !self.space.dups.groups.is_empty()
         {
             self.space
-                .error("比對尚未完成，請完成比對後再整理重複檔案。");
+                .error(crate::tr!(
+                    "比對尚未完成，請完成比對後再整理重複檔案。",
+                    "比較が完了してから重複ファイルを整理してください。",
+                    "Finish comparing before cleaning up duplicates."
+                ));
             cx.notify();
             return;
         }
@@ -231,7 +255,7 @@ impl Browser {
         }
         let completed = c.clone();
         let request = task.clone();
-        c.stage("準備工作");
+        c.stage(crate::tr!("準備工作", "準備中", "Preparing"));
         self.space.index_work = match task {
             Task::Load => Some(IndexWork::Load),
             Task::Scan => Some(IndexWork::Scan),
@@ -316,16 +340,22 @@ impl Browser {
                 s.last_status = space::now();
                 match output {
                     _ if loading && completed.cancelled.load(Ordering::Relaxed) => {
-                        s.info("已取消載入，原有索引保持不變。")
+                        s.info(crate::tr!(
+                            "已取消載入，原有索引保持不變。",
+                            "読み込みをキャンセルしました。既存のインデックスは変更されていません。",
+                            "Loading canceled. The existing index is unchanged."
+                        ))
                     }
                     Err(e) if completed.is_comparing() && s.review.partial => {
                         let message = if completed.cancelled.load(Ordering::Relaxed) {
-                            "已停止比對"
+                            crate::tr!("已停止比對", "比較を停止しました", "Comparison stopped")
                         } else {
                             &e
                         };
-                        s.error(format!(
+                        s.error(crate::tf!(
                             "{message} · 已保留部分結果，完全相同 {} 組、其他 {} 組",
+                            "{message} · 部分的な結果を保持しました。完全一致 {} グループ、その他 {} グループ",
+                            "{message} · Partial results kept. {} exact groups, {} other groups",
                             s.dups.groups.len(),
                             s.dups.report.count()
                         ));
@@ -369,8 +399,10 @@ impl Browser {
                     Ok(Output::Dups) => {
                         s.review.partial = false;
                         let details = completed.summary();
-                        s.info(format!(
+                        s.info(crate::tf!(
                             "完全相同 {} 組　其他條件符合 {} 組　略過 {skipped} 項　{details}",
+                            "完全一致 {} グループ　その他の一致 {} グループ　スキップ {skipped} 件　{details}",
+                            "{} exact groups · {} other matching groups · {skipped} skipped · {details}",
                             s.dups.groups.len(),
                             s.dups.report.count()
                         ));
@@ -385,9 +417,17 @@ impl Browser {
                         }
                         s.reset_scroll();
                         if changes.is_some() {
-                            s.info("已比較兩個時間點的檔案占用變化。")
+                            s.info(crate::tr!(
+                                "已比較兩個時間點的檔案占用變化。",
+                                "2 つの時点のファイル使用量を比較しました。",
+                                "Compared file usage at the two selected times."
+                            ))
                         } else {
-                            s.info("已保存目前索引的快照。")
+                            s.info(crate::tr!(
+                                "已保存目前索引的快照。",
+                                "現在のインデックスのスナップショットを保存しました。",
+                                "Snapshot of the current index saved."
+                            ))
                         }
                         s.changes = changes;
                     }
@@ -398,11 +438,19 @@ impl Browser {
                         s.skipped = 0;
                         s.cfg.auto = false;
                         s.save();
-                        s.info("已清除本機索引、容量快照與比對快取。")
+                        s.info(crate::tr!(
+                            "已清除本機索引、容量快照與比對快取。",
+                            "ローカルインデックス、容量のスナップショット、比較キャッシュを消去しました。",
+                            "Cleared the local index, usage snapshots and comparison cache."
+                        ))
                     }
                     Ok(Output::Ready(paths, to, before, single)) => {
                         if completed.cancelled.load(Ordering::Relaxed) {
-                            s.info("已取消，沒有執行檔案操作。");
+                            s.info(crate::tr!(
+                                "已取消，沒有執行檔案操作。",
+                                "キャンセルしました。ファイル操作は行われませんでした。",
+                                "Canceled. No file operations were performed."
+                            ));
                             this.wake_jobs(cx);
                             cx.notify();
                             return;
@@ -412,9 +460,9 @@ impl Browser {
                             None => Job::Recycle(paths),
                         };
                         s.info(if single.is_some() {
-                            "正在移至資源回收筒…"
+                            crate::tr!("正在移至資源回收筒…", "ごみ箱に移動しています…", "Moving to the Recycle Bin…")
                         } else {
-                            "正在處理整理清單…"
+                            crate::tr!("正在處理整理清單…", "整理リストを処理しています…", "Processing the cleanup list…")
                         });
                         s.recycling_one = single;
                         s.awaiting = true;
@@ -424,7 +472,11 @@ impl Browser {
                             this.space.awaiting = false;
                             this.space.recycling_one = None;
                             this.space.before = None;
-                            this.space.error("無法啟動檔案操作。")
+                            this.space.error(crate::tr!(
+                                "無法啟動檔案操作。",
+                                "ファイル操作を開始できません。",
+                                "Couldn’t start the file operation."
+                            ))
                         }
                     }
                 }
@@ -446,7 +498,7 @@ impl Browser {
                         None
                     };
                     let message = if stopped {
-                        "工作已停止".to_owned()
+                        crate::tr!("工作已停止", "タスクを停止しました", "Task stopped").to_owned()
                     } else {
                         failure.unwrap_or_else(|| this.space.status.clone())
                     };

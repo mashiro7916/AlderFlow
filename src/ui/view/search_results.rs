@@ -51,7 +51,7 @@ impl Browser {
         {
             return true;
         }
-        s.info("搜尋結果已更新，請重新選取檔案。");
+        s.info(crate::tr!("搜尋結果已更新，請重新選取檔案。", "検索結果が更新されました。ファイルを選択し直してください。", "Search results changed. Select the files again."));
         cx.notify();
         false
     }
@@ -71,10 +71,9 @@ impl Browser {
             .text_size(px(12.))
             .text_color(rgb(color))
             .hover(|d| d.bg(rgb(HOVER)))
-            .tooltip(tip(format!(
-                "依{}{}排序",
+            .tooltip(tip(crate::tf!("依{}{}排序", "{}を{}で並べ替え", "Sort by {} ({})",
                 label,
-                if desc { "由大到小" } else { "由小到大" }
+                if desc { crate::tr!("由大到小", "降順", "descending") } else { crate::tr!("由小到大", "昇順", "ascending") }
             )))
             .when(active, |d| {
                 d.bg(rgb(MINT)).font_weight(FontWeight::SEMIBOLD)
@@ -117,15 +116,15 @@ impl Browser {
             .cursor_pointer()
             .rounded_md()
             .tooltip(tip(if thumbs {
-                "關閉縮圖，改用緊湊清單"
+                crate::tr!("關閉縮圖，改用緊湊清單", "サムネイルを非表示にしてコンパクトな一覧に切り替え", "Hide thumbnails and use a compact list")
             } else {
-                "顯示圖片與影片縮圖"
+                crate::tr!("顯示圖片與影片縮圖", "画像と動画のサムネイルを表示", "Show image and video thumbnails")
             }))
             .when(thumbs, |d| d.bg(rgb(MINT)))
             .hover(|d| d.bg(rgb(HOVER)))
             .child(icon("\u{eb9f}", if thumbs { TEAL } else { MUTED }, 14.))
             .when(width >= 425., |d| {
-                d.child(minor("縮圖").text_color(rgb(if thumbs { TEAL } else { MUTED })))
+                d.child(minor(crate::tr!("縮圖", "サムネイル", "Thumbnails")).text_color(rgb(if thumbs { TEAL } else { MUTED })))
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.space.find.thumbs = !this.space.find.thumbs;
@@ -138,40 +137,40 @@ impl Browser {
                         .flex_1()
                         .min_w_0()
                         .pl(px(CHECK_W + if thumbs { PREVIEW_W } else { ART_W } + 12.))
-                        .child(self.result_sort(1, "名稱", cx)),
+                        .child(self.result_sort(1, crate::tr!("名稱", "名前", "Name"), cx)),
                 )
                 .child(
                     div()
                         .w(px(width * 0.27))
                         .flex_shrink_0()
-                        .child(self.result_sort(2, "路徑", cx)),
+                        .child(self.result_sort(2, crate::tr!("路徑", "パス", "Path"), cx)),
                 )
                 .child(
                     line()
                         .w(px(SIZE_W))
                         .justify_end()
-                        .child(self.result_sort(3, "大小", cx)),
+                        .child(self.result_sort(3, crate::tr!("大小", "サイズ", "Size"), cx)),
                 )
                 .child(
                     line()
                         .w(px(DATE_W))
                         .justify_center()
-                        .child(self.result_sort(4, "修改日期", cx)),
+                        .child(self.result_sort(4, crate::tr!("修改日期", "更新日時", "Modified"), cx)),
                 )
                 .child(line().w(px(TOOLS_W)).justify_end().child(toggle));
         } else {
             // Compact rows stack the path under the name. Keep every sort
             // option visible even when its corresponding column cannot fit.
             header = header
-                .child(self.result_sort(1, "名稱", cx))
-                .child(self.result_sort(2, "路徑", cx))
-                .child(self.result_sort(3, "大小", cx))
+                .child(self.result_sort(1, crate::tr!("名稱", "名前", "Name"), cx))
+                .child(self.result_sort(2, crate::tr!("路徑", "パス", "Path"), cx))
+                .child(self.result_sort(3, crate::tr!("大小", "サイズ", "Size"), cx))
                 .child(self.result_sort(
                     4,
                     if width < 405. {
-                        "日期"
+                        crate::tr!("日期", "日付", "Date")
                     } else {
-                        "修改日期"
+                        crate::tr!("修改日期", "更新日時", "Modified")
                     },
                     cx,
                 ))
@@ -240,19 +239,19 @@ impl Browser {
         let safe = plan_id.is_some() && s.cfg.can_plan(row);
         let toggle = safe && !s.running() && !s.scan_queued && s.confirm.is_none();
         let hint = if row.online {
-            "僅限線上，不會自動下載"
+            crate::tr!("僅限線上，不會自動下載", "オンラインのみ。自動ダウンロードは行いません", "Online only. This item won’t download automatically.")
         } else if row.dir {
-            "資料夾不加入整理清單"
+            crate::tr!("資料夾不加入整理清單", "フォルダーは整理リストに追加できません", "Folders can’t be added to the cleanup list")
         } else if plan_id.is_none() {
-            "即時或暫時搜尋結果可加入暫存籃，更新掃描後可加入整理清單"
+            crate::tr!("即時或暫時搜尋結果可加入暫存籃，更新掃描後可加入整理清單", "リアルタイム検索や一時検索の結果はバスケットに追加できます。再スキャンすると整理リストにも追加できます。", "Add live or temporary results to the basket. Rescan to add them to the cleanup list.")
         } else if !safe {
-            "受保護的位置、硬連結或無法確認身分的檔案不能加入整理清單"
+            crate::tr!("受保護的位置、硬連結或無法確認身分的檔案不能加入整理清單", "保護された場所のファイル、ハードリンク、識別できないファイルは整理リストに追加できません。", "Files in protected locations, hard links and unidentified files can’t be added to the cleanup list.")
         } else if !toggle {
-            "工作進行中，暫時無法勾選"
+            crate::tr!("工作進行中，暫時無法勾選", "作業中は選択できません", "Selection is unavailable while a task is running")
         } else if planned {
-            "移出整理清單"
+            crate::tr!("移出整理清單", "整理リストから削除", "Remove from cleanup list")
         } else {
-            "加入整理清單"
+            crate::tr!("加入整理清單", "整理リストに追加", "Add to cleanup list")
         };
         let check = line()
             .id("result-check")
@@ -318,8 +317,7 @@ impl Browser {
         let hover = if row.dir {
             format!("{}\n{}", row.path.display(), date)
         } else {
-            format!(
-                "{}\n大小 {} · 磁碟占用 {} · {}",
+            crate::tf!("{}\n大小 {} · 磁碟占用 {} · {}", "{}\nサイズ {} · ディスク上のサイズ {} · {}", "{}\nSize {} · Size on disk {} · {}",
                 row.path.display(),
                 size,
                 format_bytes(total.bytes),
@@ -399,11 +397,11 @@ impl Browser {
                 })
                 .when(wide && thumbs, |d| {
                     d.child(minor(if row.online {
-                        "僅限線上"
+                        crate::tr!("僅限線上", "オンラインのみ", "Online only")
                     } else if row.dir {
-                        "資料夾"
+                        crate::tr!("資料夾", "フォルダー", "Folder")
                     } else {
-                        space::category(&row.path)
+                        super::space_home::category_label(space::category(&row.path))
                     }))
                 }),
         );
@@ -412,11 +410,11 @@ impl Browser {
             "result-reveal",
             "\u{e8da}",
             if !locate {
-                "僅限線上"
+                crate::tr!("僅限線上", "オンラインのみ", "Online only")
             } else if row.dir {
-                "在 AlderFlow 開啟資料夾"
+                crate::tr!("在 AlderFlow 開啟資料夾", "AlderFlow でフォルダーを開く", "Open folder in AlderFlow")
             } else {
-                "在 AlderFlow 開啟所在位置"
+                crate::tr!("在 AlderFlow 開啟所在位置", "AlderFlow で保存場所を開く", "Open containing folder in AlderFlow")
             },
             locate,
         )
@@ -432,9 +430,9 @@ impl Browser {
             "result-basket",
             "\u{e7bf}",
             if row.online {
-                "僅限線上，無法加入暫存籃"
+                crate::tr!("僅限線上，無法加入暫存籃", "オンラインのみのため、バスケットに追加できません", "Online-only items can’t be added to the basket")
             } else {
-                "加入暫存籃"
+                crate::tr!("加入暫存籃", "バスケットに追加", "Add to basket")
             },
             !row.online,
         )

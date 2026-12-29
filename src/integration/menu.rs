@@ -19,11 +19,11 @@ pub(crate) enum MenuResult {
 
 pub(crate) fn configure(enabled: bool) -> Result<MenuResult, String> {
     if crate::storage::portable() {
-        return Err("攜帶版不修改 Windows 右鍵選單。".into());
+        return Err(crate::tr!("攜帶版不修改 Windows 右鍵選單。", "ポータブル版では Windows の右クリックメニューを変更しません。", "The portable version leaves the Windows context menu unchanged.").into());
     }
     let id = unsafe { CoCreateGuid() }.map_err(|e| e.to_string())?;
     let folder = std::env::temp_dir().join(format!("AlderFlow.Menu-{id:?}"));
-    fs::create_dir(&folder).map_err(|e| format!("無法建立選單暫存目錄。{e}"))?;
+    fs::create_dir(&folder).map_err(|e| crate::tf!("無法建立選單暫存目錄。{e}", "メニュー用の一時フォルダーを作成できません。{e}", "Cannot create the temporary menu folder. {e}"))?;
     let path = folder.join("AlderFlow.Menu.exe");
     let launched = (|| -> io::Result<_> {
         {
@@ -36,7 +36,7 @@ pub(crate) fn configure(enabled: bool) -> Result<MenuResult, String> {
         let mut data = Vec::with_capacity(BRIDGE.len());
         image.read_to_end(&mut data)?;
         if data.as_slice() != BRIDGE {
-            return Err(io::Error::other("選單元件內容不符，已停止註冊。"));
+            return Err(io::Error::other(crate::tr!("選單元件內容不符，已停止註冊。", "メニューコンポーネントが一致しないため、登録を中止しました。", "Menu component mismatch. Registration stopped.")));
         }
         Command::new(&path)
             .current_dir(&folder)
@@ -47,7 +47,7 @@ pub(crate) fn configure(enabled: bool) -> Result<MenuResult, String> {
     })();
     let _ = fs::remove_file(&path);
     let _ = fs::remove_dir(&folder);
-    let output = launched.map_err(|e| format!("無法啟動右鍵選單元件。{e}"))?;
+    let output = launched.map_err(|e| crate::tf!("無法啟動右鍵選單元件。{e}", "右クリックメニューを起動できません。{e}", "Cannot start the context menu component. {e}"))?;
     match output.status.code() {
         Some(0) if enabled => Ok(MenuResult::Registered),
         Some(0) => Ok(MenuResult::Disabled),
@@ -55,7 +55,7 @@ pub(crate) fn configure(enabled: bool) -> Result<MenuResult, String> {
         other => {
             let detail = String::from_utf8_lossy(&output.stderr);
             if detail.trim().is_empty() {
-                Err(format!("Windows 未完成選單註冊，錯誤代碼 {}。", other.unwrap_or(-1)))
+                Err(crate::tf!("Windows 未完成選單註冊，錯誤代碼 {}。", "Windows のメニュー登録に失敗しました。エラー {}。", "Windows menu registration failed with error {}.", other.unwrap_or(-1)))
             } else {
                 Err(detail.trim().to_owned())
             }

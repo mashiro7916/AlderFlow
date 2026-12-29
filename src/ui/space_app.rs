@@ -39,16 +39,16 @@ impl Page {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Home => "空間總覽",
-            Self::Tree => "空間瀏覽",
-            Self::Map => "磁碟地圖",
-            Self::Types => "檔案類型",
-            Self::Large => "清理建議",
-            Self::Find => "高速搜尋",
-            Self::Dups => "重複檔案",
-            Self::History => "容量歷史",
-            Self::Plan => "整理清單",
-            Self::Settings => "掃描設定",
+            Self::Home => crate::tr!("空間總覽", "容量の概要", "Overview"),
+            Self::Tree => crate::tr!("空間瀏覽", "容量の内訳", "Explore usage"),
+            Self::Map => crate::tr!("磁碟地圖", "ディスクマップ", "Disk map"),
+            Self::Types => crate::tr!("檔案類型", "ファイルの種類", "File types"),
+            Self::Large => crate::tr!("清理建議", "整理の提案", "Cleanup tips"),
+            Self::Find => crate::tr!("高速搜尋", "高速検索", "Quick search"),
+            Self::Dups => crate::tr!("重複檔案", "重複ファイル", "Duplicates"),
+            Self::History => crate::tr!("容量歷史", "容量の履歴", "Usage history"),
+            Self::Plan => crate::tr!("整理清單", "整理リスト", "Cleanup list"),
+            Self::Settings => crate::tr!("掃描設定", "スキャン設定", "Scan settings"),
         }
     }
 }
@@ -166,15 +166,15 @@ fn analysis_section(current: Page, next: Page) -> Page {
 impl Task {
     pub fn label(&self) -> &'static str {
         match self {
-            Task::Scan => "掃描磁碟與資料夾",
-            Task::Load => "讀取上次結果",
-            Task::ScopeScan => "準備比對範圍",
-            Task::Find => "重複檔案比對",
-            Task::Save => "儲存容量快照",
-            Task::Compare => "比較容量變化",
-            Task::Clear => "清除本機快取",
-            Task::Organize(_) => "檢查整理清單",
-            Task::RecycleOne(..) => "檢查保留副本",
+            Task::Scan => crate::tr!("掃描磁碟與資料夾", "ドライブとフォルダーをスキャン", "Scan drives and folders"),
+            Task::Load => crate::tr!("讀取上次結果", "前回の結果を読み込む", "Load previous results"),
+            Task::ScopeScan => crate::tr!("準備比對範圍", "比較範囲を準備", "Prepare comparison scope"),
+            Task::Find => crate::tr!("重複檔案比對", "重複ファイルを比較", "Compare duplicates"),
+            Task::Save => crate::tr!("儲存容量快照", "容量のスナップショットを保存", "Save usage snapshot"),
+            Task::Compare => crate::tr!("比較容量變化", "容量の変化を比較", "Compare usage"),
+            Task::Clear => crate::tr!("清除本機快取", "ローカルキャッシュを消去", "Clear local cache"),
+            Task::Organize(_) => crate::tr!("檢查整理清單", "整理リストを確認", "Check cleanup list"),
+            Task::RecycleOne(..) => crate::tr!("檢查保留副本", "残すコピーを確認", "Check retained copies"),
         }
     }
 }
@@ -262,7 +262,11 @@ impl SpacePanel {
             .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let query = cx.new(|cx| Input::new(String::new(), "搜尋檔名、資料夾或路徑".into(), cx));
+        let query = cx.new(|cx| Input::new(String::new(), crate::tr!(
+            "搜尋檔名、資料夾或路徑",
+            "ファイル名、フォルダー、パスを検索",
+            "Search file names, folders or paths"
+        ).into(), cx));
         let goal = cx.new(|cx| {
             Input::new(
                 if cfg.target == 0 {
@@ -270,7 +274,7 @@ impl SpacePanel {
                 } else {
                     format!("{}GB", cfg.target as f64 / 1073741824.)
                 },
-                "例如 50GB".into(),
+                crate::tr!("例如 50GB", "例　50GB", "e.g. 50GB").into(),
                 cx,
             )
         });
@@ -355,7 +359,7 @@ impl SpacePanel {
             fs::rename(tmp, &file).map_err(|e| e.to_string())
         };
         if let Err(e) = write() {
-            self.error(format!("無法儲存分析設定。{e}"))
+            self.error(crate::tf!("無法儲存分析設定。{e}", "分析設定を保存できません。{e}", "Couldn’t save analysis settings. {e}"))
         }
     }
     pub fn info(&mut self, t: impl Into<String>) {
@@ -435,7 +439,11 @@ impl SpacePanel {
             list.push(p);
         }
         if matches!(kind, List::Roots | List::Exclude) {
-            self.info("範圍已變更，按「掃描」套用新範圍。")
+            self.info(crate::tr!(
+                "範圍已變更，按「掃描」套用新範圍。",
+                "範囲を変更しました。「スキャン」を押して適用してください。",
+                "Scope changed. Click Scan to apply it."
+            ))
         }
         if kind == List::Protect {
             self.plan

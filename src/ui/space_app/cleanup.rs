@@ -49,7 +49,11 @@ impl SpacePanel {
         if !self.plan.remove(&i) {
             let r = &self.data.rows[i];
             if !self.cfg.can_plan(r) {
-                self.error("這個項目受到保護或不在本機。");
+                self.error(crate::tr!(
+                    "這個項目受到保護或不在本機。",
+                    "この項目は保護されているか、この PC にありません。",
+                    "This item is protected or isn’t stored locally."
+                ));
                 return;
             }
             if let Some(&g) = self.dups.membership.get(&i) {
@@ -57,7 +61,11 @@ impl SpacePanel {
                     .iter()
                     .all(|&j| j == i || self.plan.contains(&j))
                 {
-                    self.error("每組重複檔案至少需要保留一份。");
+                    self.error(crate::tr!(
+                        "每組重複檔案至少需要保留一份。",
+                        "重複グループごとに 1 つ以上のファイルを残してください。",
+                        "Keep at least one copy in each duplicate group."
+                    ));
                     return;
                 }
             }
@@ -67,7 +75,11 @@ impl SpacePanel {
     }
     pub fn apply_rule(&mut self) {
         if self.review.partial {
-            self.error("目前僅有部分結果，請完成比對後再套用整理規則。");
+            self.error(crate::tr!(
+                "目前僅有部分結果，請完成比對後再套用整理規則。",
+                "結果はまだ一部のみです。比較を完了してから整理ルールを適用してください。",
+                "Results are incomplete. Finish comparing before applying cleanup rules."
+            ));
             return;
         }
         if self.busy() {
@@ -95,7 +107,11 @@ impl SpacePanel {
             }
         }
         self.plan_totals();
-        self.info("已依規則勾選副本，請在整理清單確認。受保護的位置一律保留。")
+        self.info(crate::tr!(
+            "已依規則勾選副本，請在整理清單確認。受保護的位置一律保留。",
+            "ルールに従ってコピーを選択しました。整理リストで確認してください。保護された場所は常に保持されます。",
+            "Copies selected by rule. Review the cleanup list. Protected locations are always kept."
+        ))
     }
 }
 
@@ -136,7 +152,11 @@ pub(super) fn prepare_recycle(
 ) -> Result<PathBuf, String> {
     c.check()?;
     if !allowed_target(data, cfg, target) {
-        return Err("檔案受保護、非本機檔案或索引已失效。".into());
+        return Err(crate::tr!(
+            "檔案受保護、非本機檔案或索引已失效。",
+            "ファイルが保護されているか、この PC にないか、インデックスが古くなっています。",
+            "The file is protected, stored remotely or missing from the current index."
+        ).into());
     }
     let row = &data.rows[target];
     if let Some(peer) = other {
@@ -147,14 +167,26 @@ pub(super) fn prepare_recycle(
                 .any(|&k| dups.report.tabs[tab][k].other(target) == peer)
         });
         if peer == target || !matched || planned.contains(&peer) {
-            return Err("配對已失效，或另一個檔案已在整理清單中。".into());
+            return Err(crate::tr!(
+                "配對已失效，或另一個檔案已在整理清單中。",
+                "組み合わせが無効か、もう一方のファイルがすでに整理リストにあります。",
+                "The match is invalid or the other file is already in the cleanup list."
+            ).into());
         }
-        let reference = data.rows.get(peer).ok_or("找不到配對檔案，請重新比對。")?;
-        c.stage("檢查要刪除的檔案及配對檔案");
+        let reference = data.rows.get(peer).ok_or(crate::tr!(
+            "找不到配對檔案，請重新比對。",
+            "比較対象のファイルが見つかりません。もう一度比較してください。",
+            "The matching file is missing. Run the comparison again."
+        ))?;
+        c.stage(crate::tr!("檢查要刪除的檔案及配對檔案", "削除するファイルと比較対象を確認中", "Checking the file to delete and its match"));
         crate::space::duplicates::with_source_key(row, |_, a| {
             crate::space::duplicates::with_source_key(reference, |_, b| {
                 if a[..2] == b[..2] {
-                    return Err("兩個路徑指向同一檔案，已停止刪除。".into());
+                    return Err(crate::tr!(
+                        "兩個路徑指向同一檔案，已停止刪除。",
+                        "2 つのパスが同じファイルを指すため、削除を中止しました。",
+                        "Both paths point to the same file. Deletion stopped."
+                    ).into());
                 }
                 c.check()
             })
@@ -162,7 +194,11 @@ pub(super) fn prepare_recycle(
     }
     if other.is_none() || dups.membership.contains_key(&target) {
         let keep = keeper_for(dups, target, |i| planned.contains(&i))
-            .ok_or("每組重複檔案至少要保留一份。請檢查整理清單或重新比對。")?;
+            .ok_or(crate::tr!(
+                "每組重複檔案至少要保留一份。請檢查整理清單或重新比對。",
+                "重複グループごとに 1 つ以上のファイルを残してください。整理リストを確認するか、もう一度比較してください。",
+                "Keep at least one copy per duplicate group. Check the cleanup list or compare again."
+            ))?;
         // Reuse the exact-match evidence and byte check for this pair only.
         crate::space::duplicates::confirm(
             &data.rows,
@@ -223,7 +259,11 @@ impl Browser {
     ) {
         if self.pending != 0 || !self.space.can_delete_duplicate(target, other) {
             self.space
-                .error("目前無法刪除此檔案，請確認比對已完成、檔案未受保護且有可保留的副本。");
+                .error(crate::tr!(
+                    "目前無法刪除此檔案，請確認比對已完成、檔案未受保護且有可保留的副本。",
+                    "このファイルは削除できません。比較が完了し、ファイルが保護されておらず、残せるコピーがあることを確認してください。",
+                    "Can’t delete this file. Make sure the comparison is complete, the file is unprotected and another copy can be kept."
+                ));
         } else {
             self.space.confirm = Some(Task::RecycleOne(target, other));
         }
@@ -257,8 +297,10 @@ impl Browser {
             if s.find.plan_base {
                 s.matches.retain(|&i| i != target);
             }
-            s.info(format!(
+            s.info(crate::tf!(
                 "已將「{}」移至資源回收筒。重複清單已更新，容量統計會在更新索引後重算。",
+                "「{}」をごみ箱に移動し、重複リストを更新しました。容量はインデックスの更新後に再計算されます。",
+                "Moved “{}” to the Recycle Bin and updated the duplicate list. Usage will be recalculated after the index refreshes.",
                 title(&s.data.rows[target].path)
             ));
         } else {
@@ -270,7 +312,10 @@ impl Browser {
                 s.matches.retain(|i| !targets.contains(i));
             }
             s.plan_totals();
-            s.info(format!("{}　重新掃描後會更新容量統計。", self.status))
+            s.info(crate::tf!(
+                "{}　重新掃描後會更新容量統計。",
+                "{}　再スキャンすると容量の統計が更新されます。",
+                "{} Rescan to update usage statistics.", self.status))
         }
         if let Some(before) = self.space.before.take() {
             let task = cx.background_spawn(async move {
@@ -278,9 +323,15 @@ impl Browser {
                     .iter()
                     .filter_map(|(root, prev)| {
                         space::capacity(root).map(|(free, _)| {
-                            let label = if free >= *prev { "增加" } else { "減少" };
-                            format!(
+                            let label = if free >= *prev { crate::tr!("增加", "増加", "increased") } else { crate::tr!(
+                                "減少",
+                                "減少",
+                                "decreased"
+                            ) };
+                            crate::tf!(
                                 "{} 可用空間{label} {}",
+                                "{} の空き容量が {} {label}しました",
+                                "{} free space {label} by {}",
                                 root.display(),
                                 format_bytes(free.abs_diff(*prev))
                             )

@@ -122,9 +122,9 @@ impl Browser {
             .text_color(rgb(color))
             .hover(|d| d.bg(rgb(HOVER)))
             .when(self.jobs_open || count > 0, |d| d.bg(rgb(MINT)))
-            .tooltip(tip(format!("背景工作　執行中及排隊共 {count} 項")))
+            .tooltip(tip(crate::tf!("背景工作　執行中及排隊共 {count} 項", "バックグラウンド処理　実行中・待機中 {count} 件", "Background tasks · {count} running or queued")))
             .child(icon("\u{e895}", color, 15.))
-            .child("背景工作")
+            .child(crate::tr!("背景工作", "タスク", "Tasks"))
             .when(count > 0, |d| {
                 d.child(
                     div()
@@ -158,7 +158,7 @@ impl Browser {
                     .gap_2()
                     .flex_shrink_0()
                     .child(icon("\u{e930}", TEAL, 15.))
-                    .child(minor("目前沒有背景工作")),
+                    .child(minor(crate::tr!("目前沒有背景工作", "実行中のタスクはありません", "No background tasks"))),
             );
         }
         if let Some(c) = &s.task {
@@ -168,11 +168,11 @@ impl Browser {
             let (stage, n, bytes, path, step) =
                 c.status.lock().map(|v| v.clone()).unwrap_or_default();
             let state = if stopping {
-                "正在停止"
+                crate::tr!("正在停止", "停止中", "Stopping")
             } else if paused {
-                "已暫停"
+                crate::tr!("已暫停", "一時停止中", "Paused")
             } else {
-                "處理中"
+                crate::tr!("處理中", "処理中", "Running")
             };
             let comparing = c.is_comparing();
             let mut row = job_row(("analysis-job", key)).child(heading(
@@ -187,17 +187,19 @@ impl Browser {
                 }
                 row = row.child(detail(
                     "job-results",
-                    format!(
+                    crate::tf!(
                         "完全相同 {} 組　其他符合 {} 組",
+                        "完全一致 {} 組　その他の一致 {} 組",
+                        "Exact groups {} · Other matches {}",
                         s.dups.groups.len(),
                         s.dups.report.count()
                     ),
                 ));
             } else if n > 0 || bytes > 0 {
                 let amount = if s.loading() || bytes == 0 {
-                    format!("已處理 {n} 項")
+                    crate::tf!("已處理 {n} 項", "{n} 項目を処理済み", "Processed {n}")
                 } else {
-                    format!("已掃描 {n} 項　{}", format_bytes(bytes))
+                    crate::tf!("已掃描 {n} 項　{}", "{n} 項目をスキャン済み　{}", "Scanned {n} · {}", format_bytes(bytes))
                 };
                 row = row.child(detail("job-amount", amount));
             }
@@ -222,7 +224,7 @@ impl Browser {
                         .child(
                             action(
                                 ("pause-analysis", key),
-                                if paused { "繼續" } else { "暫停" },
+                                if paused { crate::tr!("繼續", "再開", "Resume") } else { crate::tr!("暫停", "一時停止", "Pause") },
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -242,9 +244,9 @@ impl Browser {
                             action(
                                 ("stop-analysis", key),
                                 if comparing {
-                                    "停止並保留結果"
+                                    crate::tr!("停止並保留結果", "結果を残して停止", "Stop and keep results")
                                 } else {
-                                    "取消"
+                                    crate::tr!("取消", "キャンセル", "Cancel")
                                 },
                             )
                             .on_click(cx.listener(
@@ -266,20 +268,24 @@ impl Browser {
         }
 
         for (i, queued, label) in [
-            (0usize, s.scan_queued, "掃描資料夾"),
-            (1usize, s.compare_queued, "重複檔案比對"),
+            (0usize, s.scan_queued, crate::tr!("掃描資料夾", "フォルダーをスキャン", "Scan folders")),
+            (1usize, s.compare_queued, crate::tr!("重複檔案比對", "重複ファイルを比較", "Compare duplicates")),
         ] {
             if !queued {
                 continue;
             }
             rows = rows.child(
                 job_row(("queued-analysis", i))
-                    .child(heading(label.to_owned(), "排隊中", MUTED))
+                    .child(heading(label.to_owned(), crate::tr!("排隊中", "待機中", "Queued"), MUTED))
                     .child(
                         line()
                             .gap_2()
-                            .child(minor("前一項工作結束後開始").flex_1())
-                            .child(action(("dequeue-analysis", i), "取消排程").on_click(
+                            .child(minor(crate::tr!(
+                                "前一項工作結束後開始",
+                                "前のタスクの完了後に開始",
+                                "Starts when the previous task finishes"
+                            )).flex_1())
+                            .child(action(("dequeue-analysis", i), crate::tr!("取消排程", "待機を解除", "Remove from queue")).on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     if i == 0 {
                                         this.cancel_queued_scan(cx);
@@ -301,15 +307,15 @@ impl Browser {
             let controllable = p.can_pause();
             let (done, total) = p.progress();
             let state = if stopping {
-                "正在取消"
+                crate::tr!("正在取消", "キャンセル中", "Canceling")
             } else if queued {
-                "排隊中"
+                crate::tr!("排隊中", "待機中", "Queued")
             } else if paused && p.waiting() {
-                "已暫停"
+                crate::tr!("已暫停", "一時停止中", "Paused")
             } else if paused {
-                "等待暫停"
+                crate::tr!("等待暫停", "一時停止待ち", "Pausing")
             } else {
-                "處理中"
+                crate::tr!("處理中", "処理中", "Running")
             };
             let mut row = job_row(("file-job", key)).child(heading(
                 file.label.clone(),
@@ -325,15 +331,35 @@ impl Browser {
             }
             if !queued && (controllable || stopping) {
                 let msg = if stopping {
-                    "等待 Windows 停止，已完成的項目會保留。"
+                    crate::tr!(
+                        "等待 Windows 停止，已完成的項目會保留。",
+                        "Windows による停止を待っています。完了した項目は残ります。",
+                        "Waiting for Windows to stop. Completed items will be kept."
+                    )
                 } else if paused && !p.waiting() {
-                    "Windows 到達下一個可中斷點時會暫停。"
+                    crate::tr!(
+                        "Windows 到達下一個可中斷點時會暫停。",
+                        "Windows が次に中断できる時点で一時停止します。",
+                        "Windows will pause at the next safe point."
+                    )
                 } else if paused {
-                    "工作已暫停，可繼續或取消剩餘項目。"
+                    crate::tr!(
+                        "工作已暫停，可繼續或取消剩餘項目。",
+                        "一時停止中です。残りを再開またはキャンセルできます。",
+                        "Task paused. Resume or cancel the remaining items."
+                    )
                 } else if total == 0 {
-                    "等候 Windows 回報進度。暫停與取消會在可中斷點生效。"
+                    crate::tr!(
+                        "等候 Windows 回報進度。暫停與取消會在可中斷點生效。",
+                        "Windows からの進捗報告を待っています。一時停止とキャンセルは中断できる時点で有効になります。",
+                        "Waiting for Windows to report progress. Pauses and cancellations take effect at the next safe point."
+                    )
                 } else {
-                    "進度由 Windows 估算，暫停與取消會在可中斷點生效。"
+                    crate::tr!(
+                        "進度由 Windows 估算，暫停與取消會在可中斷點生效。",
+                        "進捗は Windows の推定値です。一時停止とキャンセルは中断できる時点で有効になります。",
+                        "Windows estimates progress. Pauses and cancellations take effect at the next safe point."
+                    )
                 };
                 row = row.child(
                     div()
@@ -349,7 +375,7 @@ impl Browser {
                 let mut buttons = line().gap_2().justify_end();
                 if !queued {
                     buttons = buttons.child(
-                        action(("pause-file", key), if paused { "繼續" } else { "暫停" }).on_click(
+                        action(("pause-file", key), if paused { crate::tr!("繼續", "再開", "Resume") } else { crate::tr!("暫停", "一時停止", "Pause") }).on_click(
                             cx.listener(move |_, _, _, cx| {
                                 pause.toggle_pause();
                                 cx.notify();
@@ -359,7 +385,7 @@ impl Browser {
                 }
                 row = row.child(
                     buttons.child(
-                        action(("stop-file", key), if queued { "取消排程" } else { "取消" })
+                        action(("stop-file", key), if queued { crate::tr!("取消排程", "待機を解除", "Remove from queue") } else { crate::tr!("取消", "キャンセル", "Cancel") })
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.cancel_file(&cancel, cx)),
                             ),
@@ -376,7 +402,7 @@ impl Browser {
                     .py_2()
                     .flex_shrink_0()
                     .bg(rgb(CHROME))
-                    .child(minor("最近結果").font_weight(FontWeight::SEMIBOLD)),
+                    .child(minor(crate::tr!("最近結果", "最近の結果", "Recent results")).font_weight(FontWeight::SEMIBOLD)),
             );
             for notice in &self.jobs.notices {
                 let key = Arc::as_ptr(notice) as usize;
@@ -384,9 +410,9 @@ impl Browser {
                     .child(heading(
                         notice.label.clone(),
                         if notice.failed {
-                            "未完成"
+                            crate::tr!("未完成", "未完了", "Incomplete")
                         } else {
-                            "已結束"
+                            crate::tr!("已結束", "終了", "Finished")
                         },
                         if notice.failed { RED } else { MUTED },
                     ))
@@ -402,9 +428,9 @@ impl Browser {
                     );
                 if let Some(retry) = notice.retry.as_ref() {
                     let label = if matches!(retry, Retry::Plan(_)) {
-                        "重新檢視"
+                        crate::tr!("重新檢視", "再表示", "View again")
                     } else {
-                        "重試"
+                        crate::tr!("重試", "再試行", "Retry")
                     };
                     let record = Arc::clone(notice);
                     row = row.child(
@@ -449,15 +475,15 @@ impl Browser {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.))
-                            .child("背景工作"),
+                            .child(crate::tr!("背景工作", "タスク", "Tasks")),
                     )
                     .child(div().flex_1())
-                    .when(count > 0, |d| d.child(minor(format!("執行與排隊中　{count} 項"))))
+                    .when(count > 0, |d| d.child(minor(crate::tf!("執行與排隊中　{count} 項", "実行中・待機中 {count} 件", "{count} running or queued"))))
                     .child(
                         line()
                             .id("jobs-close")
                             .size(px(32.))
-                            .tooltip(tip("關閉背景工作面板"))
+                            .tooltip(tip(crate::tr!("關閉背景工作面板", "タスクパネルを閉じる", "Close tasks panel")))
                             .justify_center()
                             .rounded_md()
                             .cursor_pointer()

@@ -79,6 +79,43 @@ const GROUPS: [Group; 7] = [
     },
 ];
 
+fn filter_label(key: &'static str) -> &'static str {
+    match key {
+        "類型" => crate::tr!("類型", "種類", "Type"),
+        "資料夾" => crate::tr!("資料夾", "フォルダー", "Folders"),
+        "所有檔案" => crate::tr!("所有檔案", "すべてのファイル", "All files"),
+        "檔案大小" => crate::tr!("檔案大小", "サイズ", "Size"),
+        "小於 1 MB" => crate::tr!("小於 1 MB", "1 MB 未満", "Under 1 MB"),
+        "1 MB 以上" => crate::tr!("1 MB 以上", "1 MB 以上", "1 MB or more"),
+        "100 MB 以上" => crate::tr!("100 MB 以上", "100 MB 以上", "100 MB or more"),
+        "大於 1 GB" => crate::tr!("大於 1 GB", "1 GB 超", "Over 1 GB"),
+        "10 GB 以上" => crate::tr!("10 GB 以上", "10 GB 以上", "10 GB or more"),
+        "修改時間" => crate::tr!("修改時間", "更新日時", "Modified"),
+        "近 24 小時" => crate::tr!("近 24 小時", "過去 24 時間", "Last 24 hours"),
+        "近 7 天" => crate::tr!("近 7 天", "過去 7 日間", "Last 7 days"),
+        "近 30 天" => crate::tr!("近 30 天", "過去 30 日間", "Last 30 days"),
+        "90 天未修改" => crate::tr!("90 天未修改", "90 日間更新なし", "Unchanged for 90 days"),
+        "一年未修改" => crate::tr!("一年未修改", "1 年間更新なし", "Unchanged for a year"),
+        "空白項目" => crate::tr!("空白項目", "空の項目", "Empty items"),
+        "只看空白項目" => crate::tr!("只看空白項目", "空の項目のみ", "Empty only"),
+        "排除空白項目" => crate::tr!("排除空白項目", "空の項目を除外", "Exclude empty"),
+        "解析度" => crate::tr!("解析度", "解像度", "Resolution"),
+        "長邊 ≥ 1280 px" => crate::tr!("長邊 ≥ 1280 px", "長辺 ≥ 1280 px", "Long side ≥ 1280 px"),
+        "長邊 ≥ 1920 px" => crate::tr!("長邊 ≥ 1920 px", "長辺 ≥ 1920 px", "Long side ≥ 1920 px"),
+        "長邊 ≥ 2560 px" => crate::tr!("長邊 ≥ 2560 px", "長辺 ≥ 2560 px", "Long side ≥ 2560 px"),
+        "長邊 ≥ 3840 px" => crate::tr!("長邊 ≥ 3840 px", "長辺 ≥ 3840 px", "Long side ≥ 3840 px"),
+        "影片長度" => crate::tr!("影片長度", "再生時間", "Duration"),
+        "短於 1 分鐘" => crate::tr!("短於 1 分鐘", "1 分未満", "Under 1 min"),
+        "1 至未滿 10 分鐘" => crate::tr!("1 至未滿 10 分鐘", "1 分以上 10 分未満", "1 to under 10 min"),
+        "10 分鐘以上" => crate::tr!("10 分鐘以上", "10 分以上", "10 min or more"),
+        "30 分鐘以上" => crate::tr!("30 分鐘以上", "30 分以上", "30 min or more"),
+        "1 小時以上" => crate::tr!("1 小時以上", "1 時間以上", "1 hour or more"),
+        "編碼" => crate::tr!("編碼", "コーデック", "Codec"),
+        "不限" => crate::tr!("不限", "指定なし", "Any"),
+        _ => super::space_home::category_label(key),
+    }
+}
+
 fn active(filters: &[u8; 7]) -> impl Iterator<Item = (usize, &'static str, &'static str)> + '_ {
     filters.iter().enumerate().filter_map(|(i, value)| {
         let choice = usize::from(*value).checked_sub(1)?;
@@ -97,7 +134,7 @@ pub(crate) fn filter_query(filters: &[u8; 7]) -> String {
 }
 
 pub(crate) fn labels(filters: &[u8; 7]) -> Vec<(usize, &'static str)> {
-    active(filters).map(|(i, label, _)| (i, label)).collect()
+    active(filters).map(|(i, label, _)| (i, filter_label(label))).collect()
 }
 
 impl Browser {
@@ -132,7 +169,7 @@ impl Browser {
                             div()
                                 .text_size(px(12.))
                                 .text_color(rgb(MUTED))
-                                .child("媒體條件需讀取檔案屬性，首次搜尋可能較久。"),
+                                .child(crate::tr!("媒體條件需讀取檔案屬性，首次搜尋可能較久。", "メディアの条件ではファイルの属性を読み取るため、初回の検索に時間がかかる場合があります。", "Media filters read file properties. The first search may take longer.")),
                         ),
                 );
             }
@@ -148,15 +185,16 @@ impl Browser {
                 .chain(group.choices.iter())
                 .enumerate()
             {
+                let label = filter_label(label);
                 let chosen = filters[i] as usize == j;
                 let selected = chosen && j != 0;
                 let next = if chosen { 0 } else { j as u8 };
                 let tooltip = if selected {
-                    format!("取消「{label}」")
+                    crate::tf!("取消「{label}」", "「{label}」を解除", "Clear “{label}”")
                 } else if j == 0 {
-                    format!("不限制{}", group.title)
+                    crate::tf!("不限制{}", "{}を指定しない", "No limit on {}", filter_label(group.title))
                 } else {
-                    format!("{} · {label}", group.title)
+                    format!("{} · {label}", filter_label(group.title))
                 };
                 let chip = line()
                     .id(("search-filter", i * 256 + j))
@@ -205,7 +243,7 @@ impl Browser {
                         .text_color(rgb(SECONDARY))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when(!narrow, |d| d.pt(px(4.)))
-                        .child(group.title),
+                        .child(filter_label(group.title)),
                 )
                 .child(options);
             content = content.child(row);

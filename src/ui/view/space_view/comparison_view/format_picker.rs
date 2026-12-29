@@ -38,7 +38,7 @@ impl Browser {
             };
             let checked = selection.enabled(ext);
             let name = if ext.is_empty() {
-                "無副檔名".to_owned()
+                crate::tr!("無副檔名", "拡張子なし", "No extension").to_owned()
             } else {
                 format!(".{ext}")
             };
@@ -55,7 +55,7 @@ impl Browser {
                     .cursor_pointer()
                     .when(checked, |d| d.bg(rgb(SOFT)))
                     .hover(|d| d.bg(rgb(MINT)))
-                    .tooltip(tip(format!("{name}　索引中有 {count} 個檔案")))
+                    .tooltip(tip(crate::tf!("{name}　索引中有 {count} 個檔案", "{name}　インデックス内に {count} ファイル", "{name}　{count} indexed files")))
                     .child(format_check(Some(checked)))
                     .child(
                         div()
@@ -109,6 +109,7 @@ impl Browser {
             .flex_col()
             .gap(px(3.));
         for (g, &label) in formats::LABELS.iter().enumerate() {
+            let label = super::super::super::space_home::category_label(label);
             let status = selection.status(g);
             let current = g == active;
             categories = categories.child(
@@ -127,12 +128,11 @@ impl Browser {
                             .cursor_pointer()
                             .rounded_md()
                             .hover(|d| d.bg(rgb(HOVER)))
-                            .tooltip(tip(format!(
-                                "{}「{label}」的所有格式",
+                            .tooltip(tip(crate::tf!("{}「{label}」的所有格式", "「{label}」の全形式を{}", "{} all formats in {label}",
                                 if status == Some(true) {
-                                    "取消勾選"
+                                    crate::tr!("取消勾選", "選択解除", "Deselect")
                                 } else {
-                                    "勾選"
+                                    crate::tr!("勾選", "選択", "Select")
                                 }
                             )))
                             .child(format_check(status))
@@ -189,10 +189,10 @@ impl Browser {
                     .text_color(rgb(TEAL))
                     .child(selection.summary()),
             )
-            .child(chip("formats-all", "全部勾選", false).on_click(
+            .child(chip("formats-all", crate::tr!("全部勾選", "すべて選択", "Select all"), false).on_click(
                 cx.listener(|this, _, _, cx| this.change_formats(|s| s.set_all(true), cx)),
             ))
-            .child(chip("formats-clear", "全部取消", false).on_click(
+            .child(chip("formats-clear", crate::tr!("全部取消", "すべて解除", "Deselect all"), false).on_click(
                 cx.listener(|this, _, _, cx| this.change_formats(|s| s.set_all(false), cx)),
             ));
         let left = div()
@@ -209,7 +209,7 @@ impl Browser {
                     .pl_2()
                     .text_size(px(13.))
                     .text_color(rgb(MUTED))
-                    .child("檔案類別"),
+                    .child(crate::tr!("檔案類別", "ファイルの種類", "File categories")),
             )
             .child(categories);
         let right = div()
@@ -231,13 +231,13 @@ impl Browser {
                             .text_size(px(13.))
                             .child(format!(
                                 "{}　{selected} / {}",
-                                formats::LABELS[active],
+                                super::super::super::space_home::category_label(formats::LABELS[active]),
                                 entries.len()
                             )),
                     )
                     .child(
-                        chip("formats-only", "只選這類", false)
-                            .tooltip(tip("取消其他類別，並勾選這一類的全部副檔名"))
+                        chip("formats-only", crate::tr!("只選這類", "この種類のみ", "Only this category"), false)
+                            .tooltip(tip(crate::tr!("取消其他類別，並勾選這一類的全部副檔名", "ほかの種類を解除して、この種類の拡張子をすべて選択", "Clear other categories and select every extension in this one")))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.change_formats(
                                     |s| {
@@ -251,7 +251,7 @@ impl Browser {
                     .child(
                         chip(
                             "formats-group-toggle",
-                            if all { "取消本類" } else { "全選本類" },
+                            if all { crate::tr!("取消本類", "この種類を解除", "Clear category") } else { crate::tr!("全選本類", "この種類を全選択", "Select category") },
                             false,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -284,10 +284,10 @@ impl Browser {
                     .child(right),
             )
             .child(note(
-                "點類別名稱查看格式，勾選方框可整類選取。橫線代表部分勾選。",
+                crate::tr!("點類別名稱查看格式，勾選方框可整類選取。橫線代表部分勾選。", "種類名をクリックして形式を表示します。チェックボックスで種類全体を選択できます。横線は一部選択を示します。", "Click a category to see formats. Check its box to select all formats. A dash indicates partial selection."),
             ))
             .child(note(
-                "格式旁的數字是索引中的檔案數。只有圖片和影片會比對畫面，其餘類別依一般規則比對。",
+                crate::tr!("格式旁的數字是索引中的檔案數。只有圖片和影片會比對畫面，其餘類別依一般規則比對。", "形式の横の数字はインデックス内のファイル数です。画像と動画のみ見た目で比較し、ほかは共通ルールを適用します。", "Numbers show indexed file counts. Visual comparison applies to images and videos. Other categories follow the general rules."),
             ))
     }
 }
