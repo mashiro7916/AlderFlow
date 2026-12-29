@@ -34,6 +34,7 @@ pub(super) struct Preferences {
     pub(super) tab_sort: NewTabSort,
     pub(super) thumbnails: bool,
     pub(super) disk_space: bool,
+    pub(super) update_channel: crate::update::github::Channel,
 }
 
 impl Default for Preferences {
@@ -45,6 +46,7 @@ impl Default for Preferences {
             tab_sort: NewTabSort::Name,
             thumbnails: true,
             disk_space: true,
+            update_channel: crate::update::github::Channel::default(),
         }
     }
 }

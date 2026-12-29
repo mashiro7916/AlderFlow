@@ -16,15 +16,17 @@ $metadata = cargo metadata --no-deps --format-version 1 --manifest-path $manifes
 if ($LASTEXITCODE -ne 0) { throw '無法讀取 Cargo.toml。' }
 $package = ($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'alderflow'
 $version = $package.version
-if ($version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or
-    ($version.Split('.') | Where-Object { [int]$_ -gt 65534 })) {
-    throw 'AlderFlow 版本必須為 X.Y.Z，各段數字不得超過 65534。'
+$coreVersion = $version -creplace '-dev\.(0|[1-9][0-9]*)\z', ''
+if ($coreVersion -cnotmatch '\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\z' -or
+    ($coreVersion.Split('.') | Where-Object { [int]$_ -gt 65534 })) {
+    throw 'AlderFlow 版本必須為 X.Y.Z 或 X.Y.Z-dev.N，X、Y、Z 不得超過 65534。'
 }
 $versionSource = Join-Path $stage 'Version.cs'
 [IO.File]::WriteAllText($versionSource, @"
 using System.Reflection;
-[assembly: AssemblyVersion("$version.0")]
-[assembly: AssemblyFileVersion("$version.0")]
+[assembly: AssemblyVersion("$coreVersion.0")]
+[assembly: AssemblyFileVersion("$coreVersion.0")]
+[assembly: AssemblyInformationalVersion("$version")]
 "@)
 $icon=(Get-ChildItem -Path (Join-Path $release 'build\alderflow\*\out\alderflow.ico'),(Join-Path $release 'build\alderflow-*\out\alderflow.ico') -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 if (!$icon) { throw '請先編譯 AlderFlow 主程式以產生圖示。' }

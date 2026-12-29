@@ -167,7 +167,9 @@ impl Browser {
                 ));
                 ("清除全部操作紀錄？", "清除紀錄", "\u{e74d}")
             }
-            Modal::Basket(dir) => return self.basket_modal(dir, bounds, cx),
+            Modal::Basket { dest, drag_excluded } => {
+                return self.basket_modal(dest, drag_excluded, bounds, cx);
+            }
             Modal::Zip(files, to) => {
                 items = Some(files);
                 destination = Some(to);

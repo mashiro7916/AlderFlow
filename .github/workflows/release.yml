@@ -2,7 +2,7 @@ name: Release AlderFlow for Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -38,11 +38,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/release_version.py
-      - name: Use the manually pushed tag
+      - name: Select the development version or manually pushed tag
         id: manual
-        if: github.ref_type == 'tag'
+        if: github.ref == 'refs/heads/develop' || github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" == refs/heads/develop ]]; then
+            # Keep the next patch's previews independent of main's release commits.
+            # A workflow rerun keeps its run number; a new push gets a new number.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            if [[ ! "$base" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "Invalid latest stable tag: $base" >&2
+              exit 1
+            fi
+            tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3]+1))-dev.$GITHUB_RUN_NUMBER"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Skip already published versions on rerun
         id: release
@@ -78,7 +91,18 @@ jobs:
       - name: Match the release tag to Cargo.toml
         run: |
           $tag = $env:RELEASE_TAG
-          if ($tag -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+          if ($env:GITHUB_REF -ceq 'refs/heads/develop') {
+            if ($tag -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.[1-9][0-9]*\z') {
+              throw 'A development release tag must use vX.Y.Z-dev.N.'
+            }
+            # Stamp this runner only. A future develop -> main PR should not bring
+            # prerelease versions into the stable version-bump job.
+            $path = Join-Path $env:GITHUB_WORKSPACE 'Cargo.toml'
+            $source = [IO.File]::ReadAllText($path)
+            $packageEntry = [regex]'(?m)(^\[package\]\r?\nname = "alderflow"\r?\nversion = ")[0-9]+\.[0-9]+\.[0-9]+(")'
+            if ($packageEntry.Matches($source).Count -ne 1) { throw 'Expected one stable AlderFlow package entry.' }
+            [IO.File]::WriteAllText($path, $packageEntry.Replace($source, ('${1}' + $tag.Substring(1) + '${2}')))
+          } elseif ($tag -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
             throw 'A stable release tag must use vX.Y.Z.'
           }
           $manifest = cargo metadata --no-deps --format-version 1
@@ -130,4 +154,9 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           $assets = @('AlderFlow-Update-x64.exe', 'AlderFlow-Setup-x64.exe', 'AlderFlow-Portable-x64.zip')
-          gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "AlderFlow $env:RELEASE_TAG" @assets
+          if ($env:GITHUB_REF -ceq 'refs/heads/develop') {
+            $notes = "Development build from develop at $env:GITHUB_SHA. For testing before promotion to main."
+            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --notes $notes --title "AlderFlow $env:RELEASE_TAG (develop)" @assets
+          } else {
+            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "AlderFlow $env:RELEASE_TAG" @assets
+          }

@@ -153,7 +153,14 @@ impl Browser {
                     .as_ref()
                     .and_then(|archive| archive.path.parent().map(Path::to_path_buf))
                     .unwrap_or(path);
-                self.prompt(Modal::Basket(dest), w, cx)
+                self.prompt(
+                    Modal::Basket {
+                        dest,
+                        drag_excluded: HashSet::new(),
+                    },
+                    w,
+                    cx,
+                )
             }
             Address => self.prompt(Modal::Address(p), w, cx),
             Search => self.prompt(Modal::Search(p), w, cx),

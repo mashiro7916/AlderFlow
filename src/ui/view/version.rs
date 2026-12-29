@@ -1,12 +1,13 @@
 use super::*;
 use super::dialogs::modal_action;
-use crate::update::{self, github::{self, Check, Release}};
+use super::settings::choice;
+use crate::update::{self, github::{self, Channel, Check, Release}};
 
 #[derive(Default)]
 pub(in crate::ui) enum UpdateState {
     #[default]
     Idle,
-    Checking,
+    Checking(Arc<()>),
     NoRelease,
     Current,
     Offered(Release),
@@ -20,7 +21,9 @@ impl UpdateState {
     }
 
     pub(in crate::ui) fn cancel(&mut self) {
-        if let Self::Downloading { cancel, release, .. } = self {
+        if matches!(self, Self::Checking(_)) {
+            *self = Self::Idle;
+        } else if let Self::Downloading { cancel, release, .. } = self {
             cancel.store(true, Ordering::Release);
             *self = Self::Offered(release.clone());
         }
@@ -39,15 +42,32 @@ fn message(text: impl Into<SharedString>, color: u32) -> Div {
 }
 
 impl Browser {
-    fn check_version(&mut self, cx: &mut Cx) {
-        if matches!(self.settings.update, UpdateState::Checking | UpdateState::Downloading { .. }) {
+    fn select_update_channel(&mut self, channel: Channel, cx: &mut Cx) {
+        if self.settings.update.downloading() || channel == self.prefs.update_channel {
             return;
         }
-        self.settings.update = UpdateState::Checking;
-        let request = cx.background_spawn(async { github::check() });
+        self.prefs.update_channel = channel;
+        self.settings.update = UpdateState::Idle;
+        self.save_preferences(cx);
+    }
+
+    fn check_version(&mut self, cx: &mut Cx) {
+        if matches!(self.settings.update, UpdateState::Checking(_) | UpdateState::Downloading { .. }) {
+            return;
+        }
+        let channel = self.prefs.update_channel;
+        let token = Arc::new(());
+        self.settings.update = UpdateState::Checking(token.clone());
+        let request = cx.background_spawn(async move { github::check(channel) });
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |this, cx| {
+                // Even switching away and back must invalidate the previous check.
+                if !matches!(&this.settings.update, UpdateState::Checking(active)
+                    if Arc::ptr_eq(active, &token))
+                {
+                    return;
+                }
                 this.settings.update = match result {
                     Ok(Check::NoRelease) => UpdateState::NoRelease,
                     Ok(Check::Current) => UpdateState::Current,
@@ -149,17 +169,21 @@ impl Browser {
         } else if crate::storage::installed() {
             "安裝版"
         } else {
-            "開發版"
+            "本機執行檔"
         };
-        let version = env!("CARGO_PKG_VERSION");
+        let version = github::VERSION;
+        let installed = Channel::installed();
+        let channel = self.prefs.update_channel;
+        let target = channel.label();
+        let switching = channel != installed;
         let state = &self.settings.update;
         let mut header = line()
             .w_full().gap_3().pb_4().border_b_1().border_color(rgb(BORDER))
             .child(div().flex_1().min_w_0()
                 .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD)
                     .child(format!("AlderFlow  v{version}")))
-                .child(minor(format!("Windows x64　·　{profile}")).mt_1()));
-        if !matches!(state, Checking | Downloading { .. }) {
+                .child(minor(format!("目前執行{}　·　Windows x64　·　{profile}", installed.label())).mt_1()));
+        if !matches!(state, Checking(_) | Downloading { .. }) {
             let label = match state {
                 Failed(_) => "重試",
                 Offered(_) => "重新檢查",
@@ -169,19 +193,34 @@ impl Browser {
                 .child(label)
                 .on_click(cx.listener(|this, _, _, cx| this.check_version(cx))));
         }
-        let mut body = div().p_2().pt_4().child(header);
-        let mut status = div().w_full().pt_4();
+        let mut channels = line().w_full().gap_2().pt_3()
+            .child(div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).child("更新頻道"));
+        if state.downloading() {
+            channels = channels.child(minor(format!("{target}（下載期間無法變更）")));
+        } else {
+            for (i, option) in [Channel::Stable, Channel::Develop].into_iter().enumerate() {
+                channels = channels.child(
+                    choice("update-channel", i, option.label(), option == channel)
+                        .on_click(cx.listener(move |this, _, _, cx| this.select_update_channel(option, cx))),
+                );
+            }
+        }
+        let mut body = div().p_2().pt_4().child(header).child(channels);
+        if channel == Channel::Develop {
+            body = body.child(message("開發版提供測試中的功能，可能較不穩定。", SECONDARY).mt_2());
+        }
+        let mut status = div().w_full().pt_3();
         status = match state {
-            Idle => status.child(message("按「檢查更新」查詢最新正式版。有新版時，會先詢問你是否要下載。", MUTED)),
-            Checking => status.child(message("正在向 GitHub 查詢最新正式版…", TEAL)),
-            NoRelease => status.child(message("目前尚未發布正式版。", SECONDARY)),
-            Current => status.child(message("目前已是最新版本。", SUCCESS)),
+            Idle => status.child(message(format!("按「檢查更新」查詢最新{target}。確認後才會下載並重新啟動。"), MUTED)),
+            Checking(_) => status.child(message(format!("正在向 GitHub 查詢最新{target}…"), TEAL)),
+            NoRelease => status.child(message(format!("目前尚未發布{target}。"), SECONDARY)),
+            Current => status.child(message(format!("目前已是最新{target}。"), SUCCESS)),
             Failed(reason) => status.child(message(reason.clone(), RED)),
             Downloading { release, percent, .. } => {
                 let title = if *percent == 100 {
                     "正在核對檔案並準備重新啟動…".to_owned()
                 } else {
-                    format!("正在下載 v{}　{}%　共 {}", release.version, percent, format_bytes(release.size))
+                    format!("正在下載{target} v{}　{}%　共 {}", release.version, percent, format_bytes(release.size))
                 };
                 status.child(message(title, TEAL))
                     .child(div().mt_3().w_full().h(px(6.)).rounded_full().overflow_hidden()
@@ -200,12 +239,19 @@ impl Browser {
                 );
                 if blocked.is_none() {
                     actions = actions.child(modal_action("update-start", Some(TEAL))
-                        .child("下載並重新啟動")
+                        .child(if switching { "下載並切換版本" } else { "下載並重新啟動" })
                         .on_click(cx.listener(|this, _, _, cx| this.download_version(cx))));
                 }
+                let question = if switching {
+                    format!("要從{} v{version} 切換至{target} v{} 嗎？", installed.label(), release.version)
+                } else {
+                    format!("要更新至{target} v{} 嗎？", release.version)
+                };
                 status = status
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.))
-                        .child(format!("有新版本 v{}，要現在更新嗎？", release.version)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(question))
+                    .when(switching && channel == Channel::Stable, |d| {
+                        d.child(message("穩定版的版本號可能較低。較舊的版本可能無法從設定切回開發版。", SECONDARY).mt_2())
+                    })
                     .child(message(format!("下載大小 {}。更新會重新啟動 AlderFlow，保留設定、索引和 Windows 整合。", format_bytes(release.size)), MUTED).mt_2())
                     .when(!self.basket.is_empty(), |d| d.child(message("重新啟動會清空暫存籃清單，原始檔案不受影響。", SECONDARY).mt_1()));
                 if let Some(reason) = blocked {
