@@ -1,6 +1,7 @@
 //! Explorer-compatible file operations and clipboard interchange.
 pub(crate) mod batch;
 pub(crate) mod clip_image;
+pub(crate) mod drag;
 pub(crate) mod locks;
 pub(crate) mod paste_file;
 pub(crate) mod watch;
@@ -638,25 +639,31 @@ fn effect_format() -> Result<u32, String> {
     }
 }
 
-pub fn put_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
-    if paths.is_empty() {
-        return Err("請先選取檔案或資料夾".into());
-    }
+// Both the clipboard and an OLE drag use a Unicode CF_HDROP file list.
+// Constructing it does not open or modify the system clipboard.
+fn file_drop_block<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<ClipboardBlock, String> {
     let mut names = Vec::<u16>::new();
     for path in paths {
         names.extend(wide_path(path)?);
     }
+    if names.is_empty() {
+        return Err("請先選取檔案或資料夾".into());
+    }
     names.push(0); // CF_HDROP uses a double-NUL-terminated UTF-16 list.
     let offset = size_of::<DROPFILES>();
     let bytes = mem::size_of_val(names.as_slice());
-    let files = ClipboardBlock::create(offset + bytes, |data| unsafe {
+    ClipboardBlock::create(offset + bytes, |data| unsafe {
         data.cast::<DROPFILES>().write_unaligned(DROPFILES {
             pFiles: offset as u32,
             fWide: BOOL(1),
             ..Default::default()
         });
         ptr::copy_nonoverlapping(names.as_ptr().cast::<u8>(), data.add(offset), bytes);
-    })?;
+    })
+}
+
+pub fn put_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
+    let files = file_drop_block(paths.iter().map(PathBuf::as_path))?;
     let effect_id = effect_format()?;
     let effect = if cut {
         DROPEFFECT_MOVE.0

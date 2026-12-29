@@ -169,10 +169,5 @@ impl Browser {
             return row.on_drag(payload, |files, _, _, cx| cx.new(|_| files.clone()));
         }
         row.on_drag(drag, |files, _, _, cx| cx.new(|_| files.clone()))
-            .external_drag_payload(|files: &DragFiles, _, _| {
-                Some(ExternalDragPayload::Files(FileDragPaths::new(
-                    files.0.iter().cloned(),
-                )))
-            })
     }
 }

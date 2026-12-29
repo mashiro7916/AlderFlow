@@ -1,6 +1,8 @@
 //! Route every file drop through a single destination and operation decision.
 //! A directory under the pointer takes precedence over its enclosing pane.
 use super::*;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Win32::Foundation::HWND;
 use std::{
     path::{Component, Prefix},
     rc::Rc,
@@ -176,7 +178,35 @@ impl DragSession {
 
 impl Browser {
     pub(super) fn drag_events(&self, root: Div, cx: &Cx) -> Div {
-        root.on_drag_move(cx.listener(|this, e: &DragMoveEvent<DragFiles>, _, cx| {
+        root.on_drag_move(cx.listener(|this, e: &DragMoveEvent<DragFiles>, w, cx| {
+            // Windows GPUI captures the mouse on press, but does not implement
+            // platform drag export. Only promote real, locally started files.
+            if e.event.pressed_button == Some(MouseButton::Left)
+                && let Ok(handle) = HasWindowHandle::window_handle(&*w)
+                && let RawWindowHandle::Win32(native) = handle.as_raw()
+            {
+                let owner = HWND(native.hwnd.get() as _);
+                if !e.bounds.contains(&e.event.position) || shell::drag::over_other_window(owner) {
+                    let files = e.drag(cx).0.clone();
+                    this.file_drag = DragSession::default();
+                    cx.stop_active_drag(w);
+                    cx.stop_propagation();
+                    cx.notify();
+                    // Allow the mouse callback and App borrow to unwind before
+                    // entering OLE. A return to this window is an ExternalPaths drop.
+                    cx.spawn(async move |this, cx| {
+                        let paths = files.iter().map(|(path, _)| path.as_path());
+                        if let Err(message) = shell::drag::start(owner, paths) {
+                            let _ = this.update(cx, |this, cx| {
+                                this.error(message);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                    return;
+                }
+            }
             if this.file_drag.incoming.is_none() {
                 this.file_drag.incoming = Some(Incoming::local(e.drag(cx)));
             }
