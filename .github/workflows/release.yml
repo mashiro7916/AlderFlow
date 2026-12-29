@@ -1,29 +1,87 @@
 name: Release AlderFlow for Windows
 
 on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions: {}
 
+# The workflow token's push will not trigger another tag workflow. Build from
+# the reserved commit here, using the same jobs as a manually pushed tag.
+concurrency:
+  group: alderflow-windows-releases
+  queue: max
+
 jobs:
+  prepare:
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'pull_request_target' &&
+       github.event.pull_request.merged == true &&
+       (contains(github.event.pull_request.labels.*.name, 'patch') ||
+        contains(github.event.pull_request.labels.*.name, 'minor') ||
+        contains(github.event.pull_request.labels.*.name, 'major')))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.tag || steps.manual.outputs.tag }}
+      sha: ${{ steps.bump.outputs.sha || steps.manual.outputs.sha }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      # Never check out the PR head with write access. Read main after any queue wait.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request_target'
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Bump Cargo versions and push the release commit and tag
+        if: github.event_name == 'pull_request_target'
+        id: bump
+        run: python3 .github/scripts/release_version.py
+      - name: Use the manually pushed tag
+        id: manual
+        if: github.event_name == 'push'
+        run: |
+          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Skip already published versions on rerun
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag || steps.manual.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo "Release $TAG already exists."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
-    if: github.event.deleted == false
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: windows-2022
     permissions:
       contents: read
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
 
       - name: Match the release tag to Cargo.toml
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           if ($tag -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
             throw 'A stable release tag must use vX.Y.Z.'
           }
@@ -61,7 +119,7 @@ jobs:
             發佈版/AlderFlow-Portable-x64.zip
 
   publish:
-    needs: build
+    needs: [prepare, build]
     runs-on: windows-2022
     permissions:
       contents: write
@@ -73,6 +131,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           $assets = @('AlderFlow-Update-x64.exe', 'AlderFlow-Setup-x64.exe', 'AlderFlow-Portable-x64.zip')
-          gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "AlderFlow $env:GITHUB_REF_NAME" @assets
+          gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "AlderFlow $env:RELEASE_TAG" @assets
