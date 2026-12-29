@@ -72,7 +72,6 @@ impl Browser {
             return self.extra(current, cx);
         };
         let path = PathBuf::from(OsString::from_wide(raw));
-        const FALLBACK: &str = "找不到新分頁的預設資料夾，已改用目前位置。";
         if path == current {
             return self.extra(current, cx);
         }
@@ -98,7 +97,11 @@ impl Browser {
                 tab.busy = false;
                 if !available {
                     tab.path = current;
-                    this.info(FALLBACK);
+                    this.info(crate::tr!(
+                        "找不到新分頁的預設資料夾，已改用目前位置。",
+                        "新しいタブの既定のフォルダーが見つからないため、現在の場所を開きました。",
+                        "Couldn’t find the default folder for new tabs. Opened the current location instead."
+                    ));
                 }
                 if this.panels[p].tab().id == id {
                     this.load(p, cx);

@@ -51,13 +51,19 @@ macro_rules! library_api {
             fn load() -> Result<Self, String> {
                 let module = Library(unsafe {
                     LoadLibraryExW(w!("archiveint.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
-                }.map_err(|e| format!("此 Windows 系統不支援內建 ZIP／7z 讀取功能：{e}"))?);
+                }.map_err(|e| crate::tf!(
+                    "此 Windows 系統不支援內建 ZIP／7z 讀取功能：{e}",
+                    "この Windows 環境は ZIP／7z の標準読み取り機能に対応していません。{e}",
+                    "Built-in ZIP and 7z reading is unavailable on this Windows system. {e}"
+                ))?);
                 Ok(Self {
                     $($name: {
                         let name = PCSTR(concat!(stringify!($name), "\0").as_ptr());
                         let proc = unsafe { GetProcAddress(module.0, name) }
-                            .ok_or_else(|| format!(
-                                "此 Windows 系統不支援所需的壓縮檔介面：{}", stringify!($name)
+                            .ok_or_else(|| crate::tf!(
+                                "此 Windows 系統不支援所需的壓縮檔介面：{}",
+                                "この Windows 環境は必要な圧縮ファイル API に対応していません。{}",
+                                "This Windows system lacks the required archive API. {}", stringify!($name)
                             ))?;
                         // Each declaration below matches the corresponding C export.
                         unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, $sig>(proc) }
@@ -132,13 +138,17 @@ impl Reader {
     pub fn open(path: &Path) -> Result<Self, String> {
         let mut filename: Vec<u16> = path.as_os_str().encode_wide().collect();
         if filename.is_empty() || filename.contains(&0) {
-            return Err("壓縮檔路徑無效".into());
+            return Err(crate::tr!("壓縮檔路徑無效", "圧縮ファイルのパスが無効です", "Invalid archive path").into());
         }
         filename.push(0);
         let api = Api::load()?;
         let raw = unsafe { (api.archive_read_new)() };
         if raw.is_null() {
-            return Err("無法建立 Windows 壓縮檔讀取器".into());
+            return Err(crate::tr!(
+                "無法建立 Windows 壓縮檔讀取器",
+                "Windows の圧縮ファイルリーダーを作成できません",
+                "Couldn’t create the Windows archive reader"
+            ).into());
         }
         let reader = Self {
             api,
@@ -151,15 +161,19 @@ impl Reader {
         unsafe {
             reader.check(
                 (reader.api.archive_read_support_format_zip_seekable)(raw),
-                "無法啟用 ZIP",
+                crate::tr!("無法啟用 ZIP", "ZIP を有効にできません", "Couldn’t enable ZIP support"),
             )?;
             reader.check(
                 (reader.api.archive_read_support_format_7zip)(raw),
-                "無法啟用 7z",
+                crate::tr!("無法啟用 7z", "7z を有効にできません", "Couldn’t enable 7z support"),
             )?;
             reader.check(
                 (reader.api.archive_read_open_filename_w)(raw, filename.as_ptr(), BLOCK),
-                "無法開啟壓縮檔，檔案可能已損毀、加密或格式不受支援",
+                crate::tr!(
+                    "無法開啟壓縮檔，檔案可能已損毀、加密或格式不受支援",
+                    "圧縮ファイルを開けません。破損、暗号化、未対応の形式のいずれかが考えられます",
+                    "Can’t open the archive. It may be damaged, encrypted, or in an unsupported format."
+                ),
             )?;
         }
         Ok(reader)
@@ -172,7 +186,7 @@ impl Reader {
         }
         // The reader owns this diagnostic until the next libarchive call.
         let detail = unsafe { CStr::from_ptr(message) }.to_string_lossy();
-        format!("{context}：{detail}")
+        crate::tf!("{context}：{detail}", "{context}。{detail}", "{context} — {detail}")
     }
 
     fn check(&self, status: c_int, context: &str) -> Result<(), String> {
@@ -186,7 +200,7 @@ impl Reader {
 
     fn member(&self, entry: Entry) -> Result<Member, String> {
         if entry.is_null() {
-            return Err("壓縮檔中有無效的項目標頭".into());
+            return Err(crate::tr!("壓縮檔中有無效的項目標頭", "圧縮ファイルに無効な項目ヘッダーがあります", "Invalid entry header in archive").into());
         }
         // The entry and strings below are owned by the current header. Copy
         // the name before advancing and preserve its original path separators
@@ -195,20 +209,36 @@ impl Reader {
             let wide = (self.api.archive_entry_pathname_w)(entry);
             if !wide.is_null() {
                 String::from_utf16(PCWSTR(wide).as_wide())
-                    .map_err(|_| "壓縮檔內含無效的 Unicode 名稱")?
+                    .map_err(|_| crate::tr!(
+                        "壓縮檔內含無效的 Unicode 名稱",
+                        "圧縮ファイルに無効な Unicode 名があります",
+                        "Invalid Unicode name in archive"
+                    ))?
             } else {
                 let utf8 = (self.api.archive_entry_pathname_utf8)(entry);
                 if utf8.is_null() {
-                    return Err("壓縮檔內有無法辨識的項目名稱".into());
+                    return Err(crate::tr!(
+                        "壓縮檔內有無法辨識的項目名稱",
+                        "圧縮ファイル内の項目名を識別できません",
+                        "Unrecognized entry name in archive"
+                    ).into());
                 }
                 CStr::from_ptr(utf8)
                     .to_str()
-                    .map_err(|_| "壓縮檔內含無效的 UTF-8 名稱")?
+                    .map_err(|_| crate::tr!(
+                        "壓縮檔內含無效的 UTF-8 名稱",
+                        "圧縮ファイルに無効な UTF-8 名があります",
+                        "Invalid UTF-8 name in archive"
+                    ))?
                     .to_owned()
             }
         };
         if name.is_empty() || name.chars().any(|c| c < ' ') {
-            return Err("壓縮檔內有空白名稱或控制字元".into());
+            return Err(crate::tr!(
+                "壓縮檔內有空白名稱或控制字元",
+                "圧縮ファイル内の名前が空か、制御文字が含まれています",
+                "The archive contains an empty name or control character"
+            ).into());
         }
         let kind = unsafe { (self.api.archive_entry_filetype)(entry) };
         let linked = unsafe {
@@ -218,20 +248,36 @@ impl Reader {
                 || !(self.api.archive_entry_symlink_w)(entry).is_null()
         };
         if linked || !matches!(kind, REGULAR | DIRECTORY) {
-            return Err(format!("不支援壓縮檔內的連結或特殊項目：「{name}」"));
+            return Err(crate::tf!(
+                "不支援壓縮檔內的連結或特殊項目：「{name}」",
+                "圧縮ファイル内のリンクや特殊な項目「{name}」には対応していません",
+                "Unsupported link or special archive entry “{name}”"
+            ));
         }
         let dir = kind == DIRECTORY;
         let encrypted = unsafe { (self.api.archive_entry_is_encrypted)(entry) != 0 };
         let size = if unsafe { (self.api.archive_entry_size_is_set)(entry) != 0 } {
             u64::try_from(unsafe { (self.api.archive_entry_size)(entry) })
-                .map_err(|_| format!("「{name}」的解壓縮大小無效"))?
+                .map_err(|_| crate::tf!(
+                    "「{name}」的解壓縮大小無效",
+                    "「{name}」の展開後のサイズが無効です",
+                    "Invalid uncompressed size for “{name}”"
+                ))?
         } else if dir {
             0
         } else {
-            return Err(format!("「{name}」缺少解壓縮大小"));
+            return Err(crate::tf!(
+                "「{name}」缺少解壓縮大小",
+                "「{name}」の展開後のサイズがありません",
+                "Missing uncompressed size for “{name}”"
+            ));
         };
         if (dir && size != 0) || (!dir && name.ends_with(['/', '\\'])) {
-            return Err(format!("「{name}」的類型與項目資訊不一致"));
+            return Err(crate::tf!(
+                "「{name}」的類型與項目資訊不一致",
+                "「{name}」の種類が項目情報と一致しません",
+                "The type of “{name}” doesn’t match its entry information"
+            ));
         }
         Ok(Member {
             name,
@@ -247,22 +293,38 @@ impl Reader {
             return Ok(None);
         }
         if matches!(previous, State::Failed) {
-            return Err("讀取已中止，請重新開啟壓縮檔".into());
+            return Err(crate::tr!(
+                "讀取已中止，請重新開啟壓縮檔",
+                "読み込みを中止しました。圧縮ファイルを開き直してください",
+                "Reading stopped. Reopen the archive."
+            ).into());
         }
         self.state = State::Failed;
         if matches!(previous, State::Current { .. }) {
             let skipped = unsafe { (self.api.archive_read_data_skip)(self.raw) };
-            self.check(skipped, "無法略過未選取的壓縮項目")?;
+            self.check(skipped, crate::tr!(
+                "無法略過未選取的壓縮項目",
+                "選択していない圧縮項目をスキップできません",
+                "Couldn’t skip an unselected archive entry"
+            ))?;
         }
         let mut entry: Entry = ptr::null_mut();
         let status = unsafe { (self.api.archive_read_next_header)(self.raw, &mut entry) };
         if status == EOF {
             let closed = unsafe { (self.api.archive_read_close)(self.raw) };
-            self.check(closed, "結束壓縮檔讀取時發生錯誤")?;
+            self.check(closed, crate::tr!(
+                "結束壓縮檔讀取時發生錯誤",
+                "圧縮ファイルの読み込み終了時にエラーが発生しました",
+                "Error closing the archive reader"
+            ))?;
             self.state = State::Finished;
             return Ok(None);
         }
-        self.check(status, "無法讀取壓縮檔標頭，檔案可能已損毀或加密")?;
+        self.check(status, crate::tr!(
+            "無法讀取壓縮檔標頭，檔案可能已損毀或加密",
+            "圧縮ファイルのヘッダーを読み取れません。破損または暗号化されている可能性があります",
+            "Can’t read the archive header. The archive may be damaged or encrypted."
+        ))?;
         let member = self.member(entry)?;
         self.state = State::Current {
             dir: member.dir,
@@ -279,17 +341,27 @@ impl Reader {
             encrypted,
         } = self.state
         else {
-            return Err("目前沒有可讀取的壓縮項目".into());
+            return Err(crate::tr!(
+                "目前沒有可讀取的壓縮項目",
+                "読み取り可能な圧縮項目がありません",
+                "No archive entry is available to read"
+            ).into());
         };
         if dir {
-            return Err("無法將資料夾當作檔案讀取".into());
+            return Err(crate::tr!("無法將資料夾當作檔案讀取", "フォルダーをファイルとして読み取れません", "Can’t read a folder as a file").into());
         }
         if encrypted {
-            return Err("不支援解壓縮加密項目".into());
+            return Err(crate::tr!(
+                "不支援解壓縮加密項目",
+                "暗号化された項目の展開には対応していません",
+                "Extracting encrypted items is unsupported"
+            ).into());
         }
         if size > limit {
-            return Err(format!(
-                "項目大小 {size} 位元組超過解壓縮上限 {limit} 位元組"
+            return Err(crate::tf!(
+                "項目大小 {size} 位元組超過解壓縮上限 {limit} 位元組",
+                "項目のサイズ {size} バイトが展開上限の {limit} バイトを超えています",
+                "The item size of {size} bytes exceeds the extraction limit of {limit} bytes"
             ));
         }
         self.state = State::Failed;
@@ -305,12 +377,18 @@ impl Reader {
                 (self.api.archive_read_data)(self.raw, self.buffer.as_mut_ptr().cast(), request)
             };
             if count < 0 {
-                return Err(self.error("解壓縮失敗，資料可能損毀或壓縮方式不受支援"));
+                return Err(self.error(crate::tr!(
+                    "解壓縮失敗，資料可能損毀或壓縮方式不受支援",
+                    "展開できません。データが破損しているか、圧縮方式に対応していません",
+                    "Extraction failed. The data may be damaged or the compression method unsupported."
+                )));
             }
             if count == 0 {
                 if total != size {
-                    return Err(format!(
-                        "解壓縮資料不完整，預期 {size} 位元組，實際 {total} 位元組"
+                    return Err(crate::tf!(
+                        "解壓縮資料不完整，預期 {size} 位元組，實際 {total} 位元組",
+                        "展開したデータが不完全です。想定は {size} バイト、実際は {total} バイトです",
+                        "Incomplete extraction. Expected {size} bytes and received {total}."
                     ));
                 }
                 self.state = State::Ready;
@@ -318,10 +396,18 @@ impl Reader {
             }
             let count = count as usize;
             if count > request || count as u64 > remaining {
-                return Err("解壓縮資料超過宣告大小，已停止寫入".into());
+                return Err(crate::tr!(
+                    "解壓縮資料超過宣告大小，已停止寫入",
+                    "展開したデータが宣言されたサイズを超えたため、書き込みを停止しました",
+                    "Writing stopped because the extracted data exceeded the declared size"
+                ).into());
             }
             out.write_all(&self.buffer[..count])
-                .map_err(|e| format!("寫入解壓縮資料失敗：{e}"))?;
+                .map_err(|e| crate::tf!(
+                    "寫入解壓縮資料失敗：{e}",
+                    "展開したデータを書き込めません。{e}",
+                    "Couldn’t write extracted data. {e}"
+                ))?;
             total += count as u64;
         }
     }

@@ -401,15 +401,23 @@ impl FolderTree {
                 cx.notify();
             }));
         match &node.children {
-            Children::Loading if node.expanded => row = row.child(minor("讀取中…")),
-            Children::Ready(r) if r.is_empty() => row = row.child(minor("沒有子資料夾")),
+            Children::Loading if node.expanded => row = row.child(minor(crate::tr!("讀取中…", "読み込み中…", "Loading…"))),
+            Children::Ready(r) if r.is_empty() => row = row.child(minor(crate::tr!(
+                "沒有子資料夾",
+                "サブフォルダーはありません",
+                "No subfolders"
+            ))),
             Children::Failed(err) => {
                 row = row.child(
                     line()
                         .id(("tree-error", id))
                         .flex_shrink_0()
                         .tooltip(tip(err.clone()))
-                        .child(minor("無法讀取，點左側重試").text_color(rgb(RED))),
+                        .child(minor(crate::tr!(
+                            "無法讀取，點左側重試",
+                            "読み込み失敗。左の矢印で再試行",
+                            "Can’t read. Click the arrow to retry"
+                        )).text_color(rgb(RED))),
                 );
             }
             _ => {}
@@ -463,7 +471,7 @@ impl Render for FolderTree {
                         div()
                             .text_size(px(17.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("資料夾樹"),
+                            .child(crate::tr!("資料夾樹", "フォルダーツリー", "Folder tree")),
                     )
                     .child(minor(root).text_ellipsis_start()),
             )
@@ -481,7 +489,7 @@ impl Render for FolderTree {
                     .bg(rgb(MINT))
                     .hover(|d| d.opacity(0.82))
                     .child(icon("\u{e718}", TEAL, 14.))
-                    .child("固定到側欄")
+                    .child(crate::tr!("固定到側欄", "サイドバーに固定", "Pin to sidebar"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TreeEvent::Pin))),
             )
             .child(
@@ -492,7 +500,7 @@ impl Render for FolderTree {
                     .rounded_md()
                     .justify_center()
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .tooltip(tip("關閉　Esc"))
+                    .tooltip(tip(crate::tr!("關閉　Esc", "閉じる　Esc", "Close   Esc")))
                     .child(icon("\u{e711}", MUTED, 13.))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TreeEvent::Close))),
             );
@@ -519,7 +527,11 @@ impl Render for FolderTree {
                             .text_size(px(13.))
                             .child(selected),
                     )
-                    .child(minor("方向鍵展開或收合，按 Enter 開啟")),
+                    .child(minor(crate::tr!(
+                        "方向鍵展開或收合，按 Enter 開啟",
+                        "矢印キーで展開・折りたたみ、Enter で開く",
+                        "Arrow keys to expand or collapse · Enter to open"
+                    ))),
             )
             .child(
                 line()
@@ -535,8 +547,8 @@ impl Render for FolderTree {
                     .text_color(rgb(PAPER))
                     .text_size(px(13.))
                     .hover(|d| d.opacity(0.88))
-                    .tooltip(tip("開啟選取的資料夾　Enter"))
-                    .child("開啟資料夾")
+                    .tooltip(tip(crate::tr!("開啟選取的資料夾　Enter", "選択したフォルダーを開く　Enter", "Open selected folder   Enter")))
+                    .child(crate::tr!("開啟資料夾", "フォルダーを開く", "Open folder"))
                     .child(icon("\u{e72a}", PAPER, 13.))
                     .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
             );

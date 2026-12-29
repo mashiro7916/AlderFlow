@@ -33,7 +33,7 @@ impl Browser {
             .pt(px(4.))
             .overflow_hidden();
         if !self.single {
-            let label = if p == 0 { "左欄" } else { "右欄" };
+            let label = if p == 0 { crate::tr!("左欄", "左", "Left") } else { crate::tr!("右欄", "右", "Right") };
             bar = bar.child(
                 line()
                     .id(("pane-switch", p))
@@ -49,7 +49,7 @@ impl Browser {
                     .text_color(rgb(if current { PAPER } else { MUTED }))
                     .when(current, |d| d.bg(rgb(TEAL)))
                     .when(!current, |d| d.hover(|d| d.bg(rgb(PAPER))))
-                    .tooltip(tip(format!("切換至{label}　Tab")))
+                    .tooltip(tip(crate::tf!("切換至{label}　Tab", "{label}ペインに切り替え　Tab", "Switch pane ({label})   Tab")))
                     .child(label)
                     .on_click(cx.listener(move |this, _, w, cx| this.activate(p, w, cx))),
             );
@@ -64,7 +64,7 @@ impl Browser {
                     .cursor_pointer()
                     .rounded_sm()
                     .hover(|d| d.bg(rgb(PAPER)))
-                    .tooltip(tip("前一個隱藏分頁"))
+                    .tooltip(tip(crate::tr!("前一個隱藏分頁", "前の非表示タブ", "Previous hidden tab")))
                     .child(icon("\u{e76b}", MUTED, 12.))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.activate(p, w, cx);
@@ -128,7 +128,7 @@ impl Browser {
                             .rounded_sm()
                             .flex_shrink_0()
                             .hover(|d| d.bg(rgb(BORDER)))
-                            .tooltip(tip("關閉分頁　Ctrl+W"))
+                            .tooltip(tip(crate::tr!("關閉分頁　Ctrl+W", "タブを閉じる　Ctrl+W", "Close tab   Ctrl+W")))
                             .child(icon("\u{e711}", MUTED, 10.))
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 cx.stop_propagation();
@@ -150,7 +150,7 @@ impl Browser {
                     .cursor_pointer()
                     .rounded_sm()
                     .hover(|d| d.bg(rgb(PAPER)))
-                    .tooltip(tip("下一個隱藏分頁"))
+                    .tooltip(tip(crate::tr!("下一個隱藏分頁", "次の非表示タブ", "Next hidden tab")))
                     .child(icon("\u{e76c}", MUTED, 12.))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.activate(p, w, cx);
@@ -198,13 +198,13 @@ impl Browser {
             .text_size(px(12.))
             .text_color(rgb(MUTED));
         if grid && width >= 405. {
-            headers = headers.child(div().pl_1().pr_2().text_color(rgb(DIM)).child("排序"));
+            headers = headers.child(div().pl_1().pr_2().text_color(rgb(DIM)).child(crate::tr!("排序", "並べ替え", "Sort")));
         }
         for (i, key, size) in [
-            (0, "名稱", 0.),
-            (3, "類型", 95.),
-            (1, "大小", 85.),
-            (2, "修改日期", 134.),
+            (0, crate::tr!("名稱", "名前", "Name"), 0.),
+            (3, crate::tr!("類型", "種類", "Type"), 95.),
+            (1, crate::tr!("大小", "サイズ", "Size"), 85.),
+            (2, crate::tr!("修改日期", "更新日時", "Date modified"), 134.),
         ] {
             if !grid && ((i == 3 && width < 665.) || (i == 2 && width < 465.)) {
                 continue;
@@ -242,15 +242,19 @@ impl Browser {
         }
         if grid && width >= 410. {
             let name = match t.mode() {
-                LayoutMode::Medium => "中圖示",
-                LayoutMode::Large => "大圖示",
-                LayoutMode::ExtraLarge => "特大圖示",
-                LayoutMode::Details => "詳細資料",
+                LayoutMode::Medium => crate::tr!("中圖示", "中アイコン", "Medium icons"),
+                LayoutMode::Large => crate::tr!("大圖示", "大アイコン", "Large icons"),
+                LayoutMode::ExtraLarge => crate::tr!("特大圖示", "特大アイコン", "Extra large icons"),
+                LayoutMode::Details => crate::tr!("詳細資料", "詳細", "Details"),
             };
             headers = headers.child(div().flex_1()).child(
                 div()
                     .id(("mode-label", p))
-                    .tooltip(tip("Ctrl + 滾輪調整縮圖大小"))
+                    .tooltip(tip(crate::tr!(
+                        "Ctrl + 滾輪調整縮圖大小",
+                        "Ctrl + マウスホイールで縮小版のサイズを変更",
+                        "Ctrl + scroll to resize thumbnails"
+                    )))
                     .child(name),
             )
         }
@@ -287,9 +291,9 @@ impl Browser {
         }
         if !t.query.is_empty() {
             let q = if total == 10000 {
-                "已達 10,000 筆上限"
+                crate::tr!("已達 10,000 筆上限", "上限の 10,000 件に到達", "10,000 result limit reached")
             } else {
-                "含子資料夾"
+                crate::tr!("含子資料夾", "サブフォルダーを含む", "Including subfolders")
             };
             pane = pane.child(
                 line()
@@ -354,25 +358,29 @@ impl Browser {
         content = self.file_target(content, p, &t.path, Place::Pane, blocked, cx);
         if total == 0 {
             let (glyph, message, note, action) = if t.busy {
-                ("\u{e895}", "正在讀取資料夾…", None, None)
+                ("\u{e895}", crate::tr!("正在讀取資料夾…", "フォルダーを読み込み中…", "Loading folder…"), None, None)
             } else if let Some(err) = &t.error {
                 (
                     "\u{e7ba}",
-                    "無法讀取資料夾",
+                    crate::tr!("無法讀取資料夾", "フォルダーを読み込めません", "Can’t read this folder"),
                     Some(err.clone()),
                     Some(Cmd::Reload),
                 )
             } else if !t.query.is_empty() {
                 (
                     "\u{e721}",
-                    "找不到符合的項目",
-                    Some("試試較短的檔名或其他關鍵字".into()),
+                    crate::tr!("找不到符合的項目", "一致する項目がありません", "No matching items"),
+                    Some(crate::tr!(
+                        "試試較短的檔名或其他關鍵字",
+                        "短いファイル名や別のキーワードをお試しください",
+                        "Try a shorter file name or a different keyword"
+                    ).into()),
                     Some(Cmd::Search),
                 )
             } else if t.archive.is_some() {
-                ("\u{f012}", "這裡沒有檔案", None, None)
+                ("\u{f012}", crate::tr!("這裡沒有檔案", "ここにファイルはありません", "No files here"), None, None)
             } else {
-                ("\u{e8b7}", "這個資料夾是空的", None, Some(Cmd::New))
+                ("\u{e8b7}", crate::tr!("這個資料夾是空的", "このフォルダーは空です", "This folder is empty"), None, Some(Cmd::New))
             };
             let color = if t.error.is_some() { RED } else { MUTED };
             let mut state = div()
@@ -405,10 +413,10 @@ impl Browser {
                 );
             }
             if let Some(cmd) = action {
-                let (symbol, title, key) = desc(cmd);
+                let (symbol, (_, title), key) = desc(cmd);
                 let caption = match cmd {
-                    Cmd::Reload => "重新讀取",
-                    Cmd::Search => "修改搜尋",
+                    Cmd::Reload => crate::tr!("重新讀取", "再読み込み", "Reload"),
+                    Cmd::Search => crate::tr!("修改搜尋", "検索条件を変更", "Edit search"),
                     _ => title,
                 };
                 state = state.child(
@@ -480,15 +488,15 @@ impl Browser {
             content = content.child(rect);
         }
         let stats = if t.busy {
-            "讀取中…".into()
+            crate::tr!("讀取中…", "読み込み中…", "Loading…").into()
         } else if t.error.is_some() {
-            "無法讀取".into()
+            crate::tr!("無法讀取", "読み込み失敗", "Can’t read").into()
         } else if selected == 0 {
-            format!("{total} 個項目")
+            item_count(total)
         } else if amount == 0 {
-            format!("已選取 {selected} / {total} 項")
+            crate::tf!("已選取 {selected} / {total} 項", "{selected} / {total} 項目を選択", "{selected} of {total} selected")
         } else {
-            format!("已選取 {selected} / {total} 項　{}", format_bytes(amount))
+            crate::tf!("已選取 {selected} / {total} 項　{}", "{selected} / {total} 項目を選択　{}", "{selected} of {total} selected · {}", format_bytes(amount))
         };
         let mut bottom = line()
             .h(px(36.))
@@ -527,8 +535,10 @@ impl Browser {
                             .id(("disk-free", p))
                             .flex_shrink_0()
                             .gap_2()
-                            .tooltip(tip(format!(
+                            .tooltip(tip(crate::tf!(
                                 "已使用 {:.0}%　共 {}，可用 {}",
+                                "{:.0}% 使用　合計 {}、空き {}",
+                                "{:.0}% used · {} total · {} free",
                                 used * 100.,
                                 format_bytes(full),
                                 format_bytes(free)
@@ -543,7 +553,7 @@ impl Browser {
                                     .child(div().h_full().w(relative(used)).bg(rgb(meter))),
                             )
                             .child(
-                                minor(format!("可用 {}", format_bytes(free)))
+                                minor(crate::tf!("可用 {}", "空き {}", "{} free", format_bytes(free)))
                                     .when(used > 0.93, |d| d.text_color(rgb(RED))),
                             ),
                     )

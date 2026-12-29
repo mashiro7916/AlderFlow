@@ -30,8 +30,8 @@ impl Browser {
             .path
             .as_ref()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "無法取得執行檔位置".into());
-        let mut end = action("end-owner", "結束處理程序", RED);
+            .unwrap_or_else(|| crate::tr!("無法取得執行檔位置", "実行ファイルの場所を取得できません", "Executable location unavailable").into());
+        let mut end = action("end-owner", crate::tr!("結束處理程序", "プロセスの終了", "End process"), RED);
         if let Some(reason) = owner.blocked.clone() {
             end = end.text_color(rgb(DIM)).border_color(rgb(BORDER)).tooltip(tip(reason));
         } else {
@@ -51,7 +51,7 @@ impl Browser {
                     }
                 }));
         }
-        let mut open = action("owner-folder", "開啟程式位置", TEAL);
+        let mut open = action("owner-folder", crate::tr!("開啟程式位置", "ファイルの場所を開く", "Open file location"), TEAL);
         if let (Some(dir), Some(executable)) = (parent, owner.path.clone()) {
             open = open
                 .cursor_pointer()
@@ -69,7 +69,11 @@ impl Browser {
         let state = owner
             .blocked
             .clone()
-            .unwrap_or_else(|| "建議先儲存工作，再關閉占用檔案的程式。".into());
+            .unwrap_or_else(|| crate::tr!(
+                "建議先儲存工作，再關閉占用檔案的程式。",
+                "作業を保存してから、ファイルを使用中のアプリを閉じてください。",
+                "Save your work before closing the app using this file."
+            ).into());
         div()
             .id(("owner", i))
             .w_full()
@@ -120,7 +124,7 @@ impl Browser {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let label = if state.paths.len() > 1 {
-            format!("{} 個檔案　{}", state.paths.len(), target)
+            crate::tf!("{} 個檔案　{}", "{} ファイル　{}", "Files ({}) · {}", state.paths.len(), target)
         } else {
             target
         };
@@ -128,10 +132,10 @@ impl Browser {
             .w((bounds.width - px(40.)).min(px(792.)))
             .max_h(bounds.height - px(40.))
             .child(
-                modal_header("\u{e72e}", "檔案占用查詢", TEAL)
+                modal_header("\u{e72e}", crate::tr!("檔案占用查詢", "ファイルの使用状況", "File locks"), TEAL)
                     .child(div().flex_1())
                     .when(!state.busy && !state.owners.is_empty(), |d| {
-                        d.child(minor(format!("{} 個處理程序", state.owners.len())))
+                        d.child(minor(crate::tf!("{} 個處理程序", "{} プロセス", "Processes ({})", state.owners.len())))
                     })
                     .child(modal_close("close-locks", cx)),
             )
@@ -167,7 +171,7 @@ impl Browser {
                                 .text_size(px(16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .tooltip(tip(owner.name.clone()))
-                                .child(format!("結束 {}（PID {}）？", owner.name, owner.pid)),
+                                .child(crate::tf!("結束 {}（PID {}）？", "{}（PID {}）を終了しますか？", "End {} (PID {})?", owner.name, owner.pid)),
                         )
                         .child(
                             div()
@@ -185,14 +189,18 @@ impl Browser {
                                 .mt_3()
                                 .text_color(rgb(RED))
                                 .text_size(px(14.))
-                                .child("強制結束可能導致未儲存的變更遺失。建議先儲存工作並自行關閉程式。"),
+                                .child(crate::tr!(
+                                    "強制結束可能導致未儲存的變更遺失。建議先儲存工作並自行關閉程式。",
+                                    "強制終了すると未保存の変更が失われる可能性があります。作業を保存し、アプリを手動で閉じることをお勧めします。",
+                                    "Forcing a process to end may discard unsaved changes. Save your work and close the app manually first."
+                                )),
                         ),
                 )
                 .child(
                     modal_footer()
                         .child(
                             modal_action("keep-owner", None)
-                                .child("取消")
+                                .child(crate::tr!("取消", "キャンセル", "Cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.lock_panel.confirm = None;
                                     cx.notify();
@@ -200,7 +208,7 @@ impl Browser {
                         )
                         .child(
                             modal_action("confirm-end", Some(RED))
-                                .child("強制結束處理程序")
+                                .child(crate::tr!("強制結束處理程序", "プロセスを強制終了", "Force end process"))
                                 .on_click(cx.listener(|this, _, _, cx| this.end_owner(cx))),
                         ),
                 );
@@ -221,14 +229,18 @@ impl Browser {
             if state.busy || state.owners.is_empty() {
                 let msg = if state.busy {
                     if state.owners.is_empty() {
-                        "正在查詢占用程式…"
+                        crate::tr!("正在查詢占用程式…", "使用中のアプリを確認中…", "Checking which apps are using the files…")
                     } else {
-                        "正在處理結束要求…"
+                        crate::tr!("正在處理結束要求…", "終了要求を処理中…", "Processing the request to end the process…")
                     }
                 } else if state.notice.is_some() {
-                    "可重新查詢目前的占用狀態。"
+                    crate::tr!("可重新查詢目前的占用狀態。", "再確認すると最新の使用状況が表示されます。", "Check again to refresh the list of apps.")
                 } else {
-                    "Windows 未回報占用程式。部分系統程序可能無法列出。"
+                    crate::tr!(
+                        "Windows 未回報占用程式。部分系統程序可能無法列出。",
+                        "Windows から使用中のアプリは報告されていません。一部のシステムプロセスは表示されない場合があります。",
+                        "Windows reported no apps using these files. Some system processes may be omitted."
+                    )
                 };
                 panel = panel.child(line().h(px(105.)).justify_center().child(minor(msg)));
             } else {
@@ -245,10 +257,14 @@ impl Browser {
             }
             panel = panel.child(
                 modal_footer()
-                    .child(minor("資訊來源為 Windows Restart Manager"))
+                    .child(minor(crate::tr!(
+                        "資訊來源為 Windows Restart Manager",
+                        "情報提供元は Windows Restart Manager です",
+                        "Reported by Windows Restart Manager"
+                    )))
                     .child(div().flex_1())
                     .child(
-                        action("reload-owners", "重新查詢", TEAL)
+                        action("reload-owners", crate::tr!("重新查詢", "再確認", "Check again"), TEAL)
                             .h(px(36.))
                             .when(!state.busy, |d| {
                                 d.cursor_pointer()
@@ -261,7 +277,7 @@ impl Browser {
                     )
                     .child(
                         modal_action("dismiss-owners", None)
-                            .child("關閉")
+                            .child(crate::tr!("關閉", "閉じる", "Close"))
                             .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))),
                     ),
             );

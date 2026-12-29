@@ -30,19 +30,31 @@ impl BatchPanel {
             let start = text(4)
                 .trim()
                 .parse::<u32>()
-                .map_err(|_| "起始號碼請輸入非負整數")?;
+                .map_err(|_| crate::tr!(
+                    "起始號碼請輸入非負整數",
+                    "開始番号には 0 以上の整数を入力してください",
+                    "Enter a nonnegative integer for the starting number"
+                ))?;
             let digits = text(5)
                 .trim()
                 .parse::<u32>()
-                .map_err(|_| "位數請輸入 1 到 9 的整數")?;
+                .map_err(|_| crate::tr!(
+                    "位數請輸入 1 到 9 的整數",
+                    "桁数には 1～9 の整数を入力してください",
+                    "Enter a digit count from 1 to 9"
+                ))?;
             if !(1..=9).contains(&digits) {
-                return Err("位數請設定為 1 到 9".into());
+                return Err(crate::tr!("位數請設定為 1 到 9", "桁数は 1～9 に設定してください", "Set the number of digits to 1–9").into());
             }
             if start
                 .checked_add(self.items.len().saturating_sub(1) as u32)
                 .is_none()
             {
-                return Err("流水號超出範圍，請調低起始號碼".into());
+                return Err(crate::tr!(
+                    "流水號超出範圍，請調低起始號碼",
+                    "連番が範囲を超えています。開始番号を小さくしてください",
+                    "The sequence exceeds the limit. Use a lower starting number."
+                ).into());
             }
             (start, digits)
         } else {
@@ -59,13 +71,17 @@ impl BatchPanel {
             date: self.dated,
         };
         if rule.find.is_empty() && !rule.replace.is_empty() {
-            return Err("請先輸入要尋找的文字".into());
+            return Err(crate::tr!("請先輸入要尋找的文字", "検索する文字列を入力してください", "Enter the text to find").into());
         }
         if [&rule.find, &rule.replace, &rule.prefix, &rule.suffix]
             .iter()
             .any(|v| v.encode_utf16().count() > 255)
         {
-            return Err("單一欄位最多 255 個 UTF-16 字元".into());
+            return Err(crate::tr!(
+                "單一欄位最多 255 個 UTF-16 字元",
+                "各欄は UTF-16 で 255 文字までです",
+                "Each field allows up to 255 UTF-16 code units"
+            ).into());
         }
         Ok(rule)
     }
@@ -88,10 +104,10 @@ impl Browser {
             .map(|e| e.path.to_string_lossy().to_lowercase())
             .collect();
         let defaults = [
-            ("", "要尋找的文字"),
-            ("", "留空即可移除"),
-            ("", "例如 旅行_"),
-            ("", "例如 _精選"),
+            ("", crate::tr!("要尋找的文字", "検索する文字列", "Text to find")),
+            ("", crate::tr!("留空即可移除", "空欄にすると削除", "Leave blank to remove")),
+            ("", crate::tr!("例如 旅行_", "例　旅行_", "e.g. Trip_")),
+            ("", crate::tr!("例如 _精選", "例　_厳選", "e.g. _Picks")),
             ("1", "1"),
             ("3", "3"),
         ];
@@ -190,7 +206,11 @@ impl Browser {
                         if dest != c.source.to_string_lossy().to_lowercase()
                             && existing.contains(&dest)
                         {
-                            c.issue = Some("資料夾已有同名項目".into());
+                            c.issue = Some(crate::tr!(
+                                "資料夾已有同名項目",
+                                "フォルダーに同名の項目があります",
+                                "An item with this name already exists in the folder"
+                            ).into());
                         }
                     }
                     let errors = changes.iter().filter(|c| c.issue.is_some()).count();

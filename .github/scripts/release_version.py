@@ -120,7 +120,7 @@ def main():
     tag, sha = reserve(pr, labels.pop())
     print(f"Release {tag} at {sha}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print(f"tag={tag}\nsha={sha}", file=output)
+        print(f"tag={tag}\nsha={sha}\npr={int(pr['number'])}", file=output)
 
 
 if __name__ == "__main__":

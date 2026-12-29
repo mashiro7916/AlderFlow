@@ -23,9 +23,9 @@ pub enum Theme {
 impl Theme {
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "跟隨系統",
-            Self::Dark => "深色",
-            Self::Light => "淺色",
+            Self::System => crate::tr!("跟隨系統", "システムに従う", "System"),
+            Self::Dark => crate::tr!("深色", "ダーク", "Dark"),
+            Self::Light => crate::tr!("淺色", "ライト", "Light"),
         }
     }
     pub fn icon(self) -> &'static str {

@@ -13,14 +13,14 @@ fn label_with_tip(id: &'static str, text: String, color: u32) -> Stateful<Div> {
         .child(text)
 }
 
-fn history_path(label: &'static str, value: String) -> Div {
+fn history_path((id, label): UiLabel, value: String) -> Div {
     line()
         .w_full()
         .min_w_0()
         .gap_2()
         .child(minor(label).flex_shrink_0())
         .child(
-            label_with_tip(label, value, INK)
+            label_with_tip(id, value, INK)
                 .flex_1()
                 .text_ellipsis_start(),
         )
@@ -28,14 +28,14 @@ fn history_path(label: &'static str, value: String) -> Div {
 
 fn effect_row(i: usize, kind: Kind, e: &Effect) -> Stateful<Div> {
     let (status, color) = if e.undone {
-        ("已復原".to_owned(), TEAL)
+        (crate::tr!("已復原", "元に戻しました", "Undone").to_owned(), TEAL)
     } else if let Some(problem) = &e.undo_issue {
-        (format!("已保留　{problem}"), RED)
+        (crate::tf!("已保留　{problem}", "保持しました　{problem}", "Kept · {problem}"), RED)
     } else if let Some(note) = &e.note {
-        let state = if e.ok { "無法復原" } else { "未完成" };
+        let state = if e.ok { crate::tr!("無法復原", "取り消し不可", "Can’t undo") } else { crate::tr!("未完成", "未完了", "Incomplete") };
         (format!("{state}　{note}"), if e.ok { MUTED } else { RED })
     } else {
-        ("已完成".to_owned(), TEAL)
+        (crate::tr!("已完成", "完了", "Completed").to_owned(), TEAL)
     };
     let origin = e
         .source
@@ -43,20 +43,20 @@ fn effect_row(i: usize, kind: Kind, e: &Effect) -> Stateful<Div> {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| {
             match kind {
-                Kind::Paste => "剪貼簿",
-                Kind::Archive => "暫存籃",
-                Kind::Folder => "新增資料夾",
-                _ => "未取得來源",
+                Kind::Paste => crate::tr!("剪貼簿", "クリップボード", "Clipboard"),
+                Kind::Archive => crate::tr!("暫存籃", "バスケット", "Basket"),
+                Kind::Folder => crate::tr!("新增資料夾", "新しいフォルダー", "New folder"),
+                _ => crate::tr!("未取得來源", "元の場所が不明です", "Source unknown"),
             }
             .to_owned()
         });
     let target = if kind == Kind::Recycle {
-        "資源回收筒".to_owned()
+        crate::tr!("資源回收筒", "ごみ箱", "Recycle Bin").to_owned()
     } else {
         e.target
             .as_ref()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "未取得目的地".to_owned())
+            .unwrap_or_else(|| crate::tr!("未取得目的地", "保存先が不明です", "Destination unknown").to_owned())
     };
     let name = e
         .source
@@ -83,8 +83,8 @@ fn effect_row(i: usize, kind: Kind, e: &Effect) -> Stateful<Div> {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name),
         )
-        .child(history_path("來源", origin))
-        .child(history_path(if e.ok { "去向" } else { "目標" }, target))
+        .child(history_path(ui_label!("來源", "元の場所", "Source"), origin))
+        .child(history_path(if e.ok { ui_label!("去向", "移動先", "Destination") } else { ui_label!("目標", "対象", "Target") }, target))
         .child(label_with_tip("effect-state", status, color))
 }
 
@@ -106,7 +106,7 @@ impl Browser {
         let id = r.id;
         let active = id == selected;
         let color = state_color(r);
-        let count = format!("{} / {} 項", r.counts.done, r.effects.len());
+        let count = crate::tf!("{} / {} 項", "{} / {} 項目", "{} of {}", r.counts.done, r.effects.len());
         div()
             .id(("op-history", i))
             .w_full()
@@ -201,7 +201,11 @@ impl Browser {
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
-                        .child("同名、已修改或無法辨識的項目會略過，其餘項目照常復原。"),
+                        .child(crate::tr!(
+                            "同名、已修改或無法辨識的項目會略過，其餘項目照常復原。",
+                            "同名の項目、変更済みの項目、識別できない項目はスキップし、残りを元に戻します。",
+                            "Items with name conflicts, changes, or unknown identities will be skipped. All others will be restored."
+                        )),
                 )
                 .child(
                     line()
@@ -209,7 +213,7 @@ impl Browser {
                         .gap_2()
                         .child(
                             modal_action("undo-cancel", None)
-                                .child("取消")
+                                .child(crate::tr!("取消", "キャンセル", "Cancel"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.dialog = Some(Modal::Timeline {
                                         selected: Some(id),
@@ -220,25 +224,25 @@ impl Browser {
                         )
                         .child(
                             modal_action("undo-accept", Some(TEAL))
-                                .child(format!("確認復原 {n} 項"))
+                                .child(crate::tf!("確認復原 {n} 項", "{n} 項目を元に戻す", "Confirm undo ({n})"))
                                 .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
                         ),
                 );
         } else {
             let hint = if busy {
-                "正在處理檔案…".to_owned()
+                crate::tr!("正在處理檔案…", "ファイルを処理中…", "Processing files…").to_owned()
             } else if can {
-                format!("可復原 {n} 項")
+                crate::tf!("可復原 {n} 項", "{n} 項目を元に戻せます", "Available to undo  {n}")
             } else if r.counts.undone > 0 {
-                "沒有其他可復原的項目".to_owned()
+                crate::tr!("沒有其他可復原的項目", "これ以上元に戻せません", "Nothing else to undo").to_owned()
             } else {
-                "這筆操作無法復原，請查看明細。".to_owned()
+                crate::tr!("這筆操作無法復原，請查看明細。", "この操作は元に戻せません。詳細をご覧ください。", "This action can’t be undone. See details.").to_owned()
             };
             area = area.child(line().gap_2().child(minor(hint).flex_1()).when(can, |d| {
                 d.child(
                     modal_action("undo-review", Some(TEAL))
                         .child(icon("\u{e7a7}", PAPER, 14.))
-                        .child("檢視復原內容")
+                        .child(crate::tr!("檢視復原內容", "取り消す内容を確認", "Review undo"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.dialog = Some(Modal::Timeline {
                                 selected: Some(id),
@@ -264,14 +268,18 @@ impl Browser {
             .w((bounds.width - px(40.)).min(px(992.)))
             .h((bounds.height - px(40.)).min(px(680.)))
             .child(
-                modal_header("\u{e81c}", "操作紀錄", TEAL)
+                modal_header("\u{e81c}", crate::tr!("操作紀錄", "操作履歴", "History"), TEAL)
                     .child(
-                        minor(format!("{} 筆　·　本機保留 30 天", self.timeline.len()))
+                        minor(crate::tf!("{} 筆　·　本機保留 30 天", "{} 件　·　この PC に 30 日間保存", "History ({}) · Kept locally for 30 days", self.timeline.len()))
                             .flex_1()
                             .min_w_0(),
                     )
                     .when(bounds.width >= px(900.), |d| {
-                        d.child(minor("Ctrl+Z 復原最近一次操作").flex_shrink_0())
+                        d.child(minor(crate::tr!(
+                            "Ctrl+Z 復原最近一次操作",
+                            "Ctrl+Z で直前の操作を元に戻す",
+                            "Ctrl+Z to undo the last action"
+                        )).flex_shrink_0())
                     })
                     .child(
                         line()
@@ -283,7 +291,7 @@ impl Browser {
                             .rounded_md()
                             .text_size(px(13.))
                             .text_color(rgb(if can_clear { RED } else { DIM }))
-                            .child("清除全部紀錄")
+                            .child(crate::tr!("清除全部紀錄", "履歴をすべて消去", "Clear all history"))
                             .when(can_clear, |button| {
                                 button
                                     .cursor_pointer()
@@ -331,8 +339,10 @@ impl Browser {
             )
             .size_full();
             let total = r.effects.len();
-            let count = format!(
+            let count = crate::tf!(
                 "完成 {} 項　未完成 {} 項　已復原 {} 項",
+                "完了 {} 件　未完了 {} 件　取り消し済み {} 件",
+                "Completed {} · Incomplete {} · Undone {}",
                 r.counts.done,
                 total - r.counts.done,
                 r.counts.undone
@@ -402,9 +412,9 @@ impl Browser {
             );
         } else {
             let msg = if self.timeline_ready {
-                "還沒有操作紀錄"
+                crate::tr!("還沒有操作紀錄", "操作履歴はありません", "No history yet")
             } else {
-                "正在載入操作紀錄…"
+                crate::tr!("正在載入操作紀錄…", "操作履歴を読み込み中…", "Loading history…")
             };
             panel = panel.child(
                 div()
@@ -417,7 +427,11 @@ impl Browser {
                     .child(icon("\u{e81c}", DIM, 34.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(msg))
                     .when(self.timeline_ready, |d| {
-                        d.child(minor("複製、移動或重新命名後，可以在這裡查看明細與復原操作。"))
+                        d.child(minor(crate::tr!(
+                            "複製、移動或重新命名後，可以在這裡查看明細與復原操作。",
+                            "コピー、移動、名前の変更の詳細を確認し、操作を元に戻せます。",
+                            "Review and undo copy, move, and rename actions here."
+                        )))
                     }),
             );
         }

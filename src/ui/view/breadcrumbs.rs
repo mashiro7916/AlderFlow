@@ -61,8 +61,8 @@ impl FolderMenu {
             Err(e) => Some(e),
             Ok(items) if items.is_empty() => Some(
                 match self.source {
-                    Source::Drives => "沒有可用的磁碟機",
-                    _ => "沒有子資料夾",
+                    Source::Drives => crate::tr!("沒有可用的磁碟機", "利用可能なドライブがありません", "No drives available"),
+                    _ => crate::tr!("沒有子資料夾", "サブフォルダーはありません", "No subfolders"),
                 }
                 .into(),
             ),
@@ -86,7 +86,7 @@ impl Browser {
                 .iter()
                 .find(|(_, root)| root.as_os_str().eq_ignore_ascii_case(dir.as_os_str()))
             {
-                return label.clone();
+                return crate::language::drive_label(label);
             }
             return dir
                 .to_string_lossy()
@@ -126,7 +126,7 @@ impl Browser {
                     .collect::<Vec<_>>();
                 paths.reverse();
                 // The first omitted crumb is the drive picker.
-                let mut items = vec![("本機".to_owned(), PathBuf::new())];
+                let mut items = vec![(crate::tr!("本機", "PC", "This PC").to_owned(), PathBuf::new())];
                 items.extend(
                     paths
                         .into_iter()
@@ -140,7 +140,7 @@ impl Browser {
                 let archive = tab.archive.clone();
                 let hidden = self.hidden;
                 let cancel = menu.cancel.clone();
-                menu.message = Some("正在讀取…".into());
+                menu.message = Some(crate::tr!("正在讀取…", "読み込み中…", "Loading…").into());
                 let task = cx.background_spawn(async move {
                     archive_ui::folders(&path, archive, hidden, &cancel).map(|paths| {
                         paths
@@ -229,9 +229,9 @@ impl Browser {
             .as_ref()
             .is_some_and(|m| m.pane == p && m.source == source);
         let tooltip = match &source {
-            Source::Drives => "選擇磁碟機".to_owned(),
-            Source::Parents(_) => "顯示上層資料夾".to_owned(),
-            Source::Children(dir) => format!("展開「{}」的子資料夾", self.crumb_label(dir)),
+            Source::Drives => crate::tr!("選擇磁碟機", "ドライブを選択", "Choose a drive").to_owned(),
+            Source::Parents(_) => crate::tr!("顯示上層資料夾", "上位フォルダーを表示", "Show parent folders").to_owned(),
+            Source::Children(dir) => crate::tf!("展開「{}」的子資料夾", "「{}」のサブフォルダーを表示", "Show subfolders of “{}”", self.crumb_label(dir)),
         };
         line()
             .id(format!("crumb-menu-{p}-{idx}"))
@@ -311,7 +311,7 @@ impl Browser {
                         .cursor_pointer()
                         .hover(|d| d.bg(rgb(HOVER)))
                         .child(icon("\u{e72a}", TEAL, 14.))
-                        .tooltip(tip("前往　Enter"))
+                        .tooltip(tip(crate::tr!("前往　Enter", "移動　Enter", "Go   Enter")))
                         .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
                 );
         }
@@ -332,7 +332,7 @@ impl Browser {
         let mut visible = Vec::new();
         let mut used = 0.;
         for (idx, &dir) in parts.iter().enumerate().rev() {
-            let label = dir.map_or_else(|| "本機".into(), |path| self.crumb_label(path));
+            let label = dir.map_or_else(|| crate::tr!("本機", "PC", "This PC").into(), |path| self.crumb_label(path));
             let run = TextRun {
                 len: label.len(),
                 font: font(FONT),
@@ -410,7 +410,7 @@ impl Browser {
                 }
             } else {
                 bar = bar
-                    .child(button.tooltip(tip("選擇磁碟機")).on_click(cx.listener(
+                    .child(button.tooltip(tip(crate::tr!("選擇磁碟機", "ドライブを選択", "Choose a drive"))).on_click(cx.listener(
                         move |this, e: &ClickEvent, w, cx| {
                             this.open_folders(p, Source::Drives, e.position().x - px(10.), w, cx);
                         },
@@ -477,6 +477,11 @@ impl Browser {
                         range
                             .filter_map(|i| {
                                 let (name, path) = menu.items.get(i)?;
+                                let name = if matches!(menu.source, Source::Drives) {
+                                    crate::language::drive_label(name)
+                                } else {
+                                    name.clone()
+                                };
                                 let (glyph, color) = if path.as_os_str().is_empty() {
                                     ("\u{e7f4}", MUTED)
                                 } else if path.parent().is_none() {
@@ -500,10 +505,10 @@ impl Browser {
                                         .hover(|d| d.bg(rgb(HOVER)))
                                         .child(icon(glyph, color, 15.))
                                         .child(
-                                            div().flex_1().min_w_0().truncate().child(name.clone()),
+                                            div().flex_1().min_w_0().truncate().child(name),
                                         )
                                         .tooltip(tip(if path.as_os_str().is_empty() {
-                                            "選擇磁碟機".into()
+                                            crate::tr!("選擇磁碟機", "ドライブを選択", "Choose a drive").into()
                                         } else {
                                             path.to_string_lossy().into_owned()
                                         }))

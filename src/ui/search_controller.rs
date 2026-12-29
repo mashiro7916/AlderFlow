@@ -128,7 +128,7 @@ impl Browser {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("搜尋此資料夾及子資料夾".into()),
+            prompt: Some(crate::tr!("搜尋此資料夾及子資料夾", "このフォルダーとサブフォルダーを検索", "Search this folder and subfolders").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = request.await;
@@ -142,7 +142,7 @@ impl Browser {
                     }
                     Ok(Ok(_)) => {}
                     _ => {
-                        this.space.error("無法選擇資料夾。");
+                        this.space.error(crate::tr!("無法選擇資料夾。", "フォルダーを選択できません。", "Couldn’t select the folder."));
                         cx.notify();
                     }
                 }
@@ -179,7 +179,11 @@ impl Browser {
         {
             *s.find.slot(temp) = None;
         }
-        s.find.error = Some("搜尋已停止。可調整條件或按 Enter 再次搜尋。".into());
+        s.find.error = Some(crate::tr!(
+            "搜尋已停止。可調整條件或按 Enter 再次搜尋。",
+            "検索を停止しました。条件を変更するか、Enter キーでもう一度検索できます。",
+            "Search stopped. Adjust the filters or press Enter to search again."
+        ).into());
         cx.notify();
     }
 
@@ -239,8 +243,10 @@ impl Browser {
                     Err(e) => note = Some(e),
                 }
             } else if c.skipped.load(Ordering::Relaxed) > 0 {
-                note = Some(format!(
+                note = Some(crate::tf!(
                     "部分項目無法讀取，已略過 {} 項。",
+                    "読み取れなかった {} 件をスキップしました。",
+                    "Skipped {} unreadable items.",
                     c.skipped.load(Ordering::Relaxed)
                 ));
             }
@@ -557,7 +563,11 @@ impl Browser {
             return;
         };
         if row.dir && row.online {
-            self.space.error("僅限線上的資料夾不會自動下載。");
+            self.space.error(crate::tr!(
+                "僅限線上的資料夾不會自動下載。",
+                "オンラインのみのフォルダーは自動ダウンロードされません。",
+                "Online-only folders aren’t downloaded automatically."
+            ));
             cx.notify();
             return;
         }
@@ -572,7 +582,11 @@ impl Browser {
             return;
         }
         if row.online {
-            self.space.error("僅限線上的項目不會自動下載。");
+            self.space.error(crate::tr!(
+                "僅限線上的項目不會自動下載。",
+                "オンラインのみの項目は自動ダウンロードされません。",
+                "Online-only items aren’t downloaded automatically."
+            ));
             cx.notify();
             return;
         }

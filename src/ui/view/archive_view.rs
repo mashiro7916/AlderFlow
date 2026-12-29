@@ -18,7 +18,7 @@ impl Render for ArchiveDrag {
             .bg(rgb(TEAL))
             .text_color(rgb(PAPER))
             .child(icon("\u{f012}", PAPER, 15.))
-            .child(format!("解壓縮 {} 項", self.files.0.len()))
+            .child(crate::tf!("解壓縮 {} 項", "{} 項目を展開", "Extract ({})", self.files.0.len()))
     }
 }
 
@@ -33,16 +33,18 @@ impl Browser {
                 100. * archive.packed as f64 / archive.unpacked as f64
             )
         };
-        let sizes = format!(
+        let sizes = crate::tf!(
             "原始 {}　壓縮後 {}　壓縮率 {}",
+            "元のサイズ {}　圧縮後 {}　圧縮率 {}",
+            "Original {} · Compressed {} · Ratio {}",
             format_bytes(archive.unpacked),
             format_bytes(archive.packed),
             ratio
         );
         let label = if t.selected.is_empty() {
-            "全部解壓縮…"
+            crate::tr!("全部解壓縮…", "すべて展開…", "Extract all…")
         } else {
-            "解壓縮選取項目…"
+            crate::tr!("解壓縮選取項目…", "選択項目を展開…", "Extract selected…")
         };
         let format = archive
             .path
@@ -75,7 +77,7 @@ impl Browser {
                             .text_size(px(13.))
                             .id(("archive-name", p))
                             .tooltip(tip(archive.path.display().to_string()))
-                            .child(format!("{format} 唯讀　·　{}", title(&archive.path))),
+                            .child(crate::tf!("{format} 唯讀　·　{}", "{format} 読み取り専用　·　{}", "{format} read-only · {}", title(&archive.path))),
                     )
                     .child(
                         div()
@@ -83,7 +85,7 @@ impl Browser {
                             .truncate()
                             .text_size(px(12.))
                             .text_color(rgb(SECONDARY))
-                            .tooltip(tip(format!("{sizes}\n壓縮率為壓縮後大小除以原始大小。")))
+                            .tooltip(tip(crate::tf!("{sizes}\n壓縮率為壓縮後大小除以原始大小。", "{sizes}\n圧縮率は圧縮後のサイズを元のサイズで割った値です。", "{sizes}\nThe ratio is the compressed size divided by the original size.")))
                             .child(sizes),
                     ),
             )

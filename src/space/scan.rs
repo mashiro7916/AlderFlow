@@ -175,7 +175,7 @@ fn open_attributes(path: &Path) -> Result<File, String> {
                 | FILE_FLAG_BACKUP_SEMANTICS.0,
         )
         .open(path)
-        .map_err(|e| format!("無法讀取「{}」：{e}", path.display()))
+        .map_err(|e| crate::tf!("無法讀取「{}」：{e}", "「{}」を読み取れません。{e}", "Cannot read “{}”. {e}", path.display()))
 }
 
 fn allocation(file: &File, attr: u32, size: u64, online: bool) -> u64 {
@@ -218,7 +218,7 @@ fn inspect(path: PathBuf) -> Result<Option<Row>, String> {
     let file = open_attributes(&path)?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     unsafe { GetFileInformationByHandle(handle(&file), &mut info) }
-        .map_err(|e| format!("無法取得「{}」的檔案資訊：{e}", path.display()))?;
+        .map_err(|e| crate::tf!("無法取得「{}」的檔案資訊：{e}", "「{}」のファイル情報を取得できません。{e}", "Cannot get file information for “{}”. {e}", path.display()))?;
     let attr = info.dwFileAttributes;
     if attr & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
@@ -230,7 +230,7 @@ fn inspect(path: PathBuf) -> Result<Option<Row>, String> {
                 size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
             )
         }
-        .map_err(|e| format!("無法辨識「{}」的重新解析點：{e}", path.display()))?;
+        .map_err(|e| crate::tf!("無法辨識「{}」的重新解析點：{e}", "「{}」の再解析ポイントを識別できません。{e}", "Cannot identify the reparse point for “{}”. {e}", path.display()))?;
         // Cloud placeholders are metadata-bearing objects. Never descend
         // through mount points, junctions, symlinks, or unknown providers.
         if tag.ReparseTag & !IO_REPARSE_TAG_CLOUD_MASK != IO_REPARSE_TAG_CLOUD
@@ -446,12 +446,12 @@ pub fn search_folder(
             .ancestors()
             .any(|p| recycle(p) || excluded.contains(p))
     {
-        return Err("請選擇未排除的本機磁碟或資料夾。".into());
+        return Err(crate::tr!("請選擇未排除的本機磁碟或資料夾。", "除外されていないローカルドライブまたはフォルダーを選択してください。", "Choose a local drive or folder that is not excluded.").into());
     }
-    let root = path.ancestors().last().ok_or("無效的磁碟位置。")?;
+    let root = path.ancestors().last().ok_or(crate::tr!("無效的磁碟位置。", "ドライブの場所が無効です。", "Invalid drive location."))?;
     let wide: Vec<_> = root.as_os_str().encode_wide().chain(Some(0)).collect();
     if !matches!(unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) }, 2 | 3 | 6) {
-        return Err("暫時搜尋只支援本機磁碟與隨身碟。".into());
+        return Err(crate::tr!("暫時搜尋只支援本機磁碟與隨身碟。", "一時検索はローカルドライブと USB ドライブのみ対応しています。", "Temporary search supports local and USB drives only.").into());
     }
     let mut chain: Vec<_> = path.ancestors().collect();
     chain.reverse();
@@ -460,7 +460,7 @@ pub fn search_folder(
         control.check()?;
         let row = inspect(part.to_path_buf())?
             .filter(|r| r.dir && !r.online)
-            .ok_or("無法搜尋連結、雲端占位資料夾或無效路徑。")?;
+            .ok_or(crate::tr!("無法搜尋連結、雲端占位資料夾或無效路徑。", "リンク、クラウドのプレースホルダー、無効なパスは検索できません。", "Cannot search links, cloud placeholders or invalid paths."))?;
         dir = Some(row);
     }
     let mut scanner = Scan {
@@ -471,7 +471,7 @@ pub fn search_folder(
         index: [0; 3],
         retry: HashSet::new(),
     };
-    scanner.walk(dir.ok_or("請選擇資料夾。")?, &HashMap::new(), None, None)?;
+    scanner.walk(dir.ok_or(crate::tr!("請選擇資料夾。", "フォルダーを選択してください。", "Choose a folder."))?, &HashMap::new(), None, None)?;
     control.check()?;
     Ok(scanner.rows)
 }
@@ -488,7 +488,7 @@ pub fn scan(
     let excluded: HashSet<_> = exclude.iter().map(|p| path_key(p)).collect();
     let roots = roots_to_scan(roots, &excluded);
     if roots.is_empty() {
-        return Err("請選擇至少一個未排除的磁碟或資料夾".into());
+        return Err(crate::tr!("請選擇至少一個未排除的磁碟或資料夾", "除外されていないドライブまたはフォルダーを選択してください。", "Choose at least one drive or folder that is not excluded.").into());
     }
     let scope = fingerprint(&(&roots, exclude));
     let old = previous_checkpoint(checkpoint, scope, previous, control)?;
@@ -542,7 +542,7 @@ pub fn scan(
             Ok(Some(root)) if root.dir => scan.walk(root, &cached, old.as_ref(), delta)?,
             Ok(_) => {
                 control.skip();
-                error = Some("所選位置不是可掃描的資料夾，或是連結與重新解析點".to_owned());
+                error = Some(crate::tr!("所選位置不是可掃描的資料夾，或是連結與重新解析點", "選択した場所はスキャンできないか、リンクまたは再解析ポイントです。", "This location cannot be scanned or is a link or reparse point.").to_owned());
             }
             Err(reason) => {
                 control.skip();
@@ -552,7 +552,7 @@ pub fn scan(
     }
     control.check()?;
     let Some(last) = scan.rows.last() else {
-        return Err(error.unwrap_or_else(|| "無法讀取所選位置".to_owned()));
+        return Err(error.unwrap_or_else(|| crate::tr!("無法讀取所選位置", "選択した場所を読み取れません。", "Cannot read the selected location.").to_owned()));
     };
     control.progress(scan.rows.len() as u64, scan.bytes, &last.path);
     if let Ok(mut slot) = STAGED.lock() {

@@ -54,7 +54,7 @@ impl Dock {
     }
 
     pub(in crate::ui) fn new(w: &mut Window, cx: &mut Cx) -> Self {
-        let input = cx.new(|cx| Input::new(String::new(), "搜尋子資料夾".into(), cx));
+        let input = cx.new(|cx| Input::new(String::new(), crate::tr!("搜尋子資料夾", "サブフォルダーを検索", "Search subfolders").into(), cx));
         cx.subscribe_in(&input, w, |this, input, event, w, cx| match event {
             InputEvent::Changed => this.find_tree(input.read(cx).value(), cx),
             InputEvent::Cancel => {
@@ -228,7 +228,7 @@ impl Browser {
         let cancel = Arc::new(AtomicBool::new(false));
         self.tree_dock.matches = Some(Matches {
             paths: Vec::new(),
-            status: "搜尋中…".into(),
+            status: crate::tr!("搜尋中…", "検索中…", "Searching…").into(),
             scroll: UniformListScrollHandle::new(),
             cancel: cancel.clone(),
         });
@@ -257,11 +257,11 @@ impl Browser {
                     Ok((paths, more)) => {
                         m.paths = paths;
                         if more {
-                            "只列出前 200 個資料夾".into()
+                            crate::tr!("只列出前 200 個資料夾", "先頭の 200 件のみ表示", "Showing the first 200 folders").into()
                         } else if m.paths.is_empty() {
-                            "找不到符合的資料夾".into()
+                            crate::tr!("找不到符合的資料夾", "該当するフォルダーがありません", "No matching folders").into()
                         } else {
-                            format!("找到 {} 個資料夾", m.paths.len())
+                            crate::tf!("找到 {} 個資料夾", "{} 件のフォルダーが見つかりました", "Folders found  {}", m.paths.len())
                         }
                     }
                     Err(message) => message,

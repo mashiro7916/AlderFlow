@@ -4,7 +4,7 @@ use super::*;
 // drop captions, never the command or its shortcut.
 impl Browser {
     pub(super) fn button(&self, p: usize, c: Cmd, label: bool, cx: &Cx) -> Stateful<Div> {
-        let (mut glyph, name, key) = desc(c);
+        let (mut glyph, (button_id, name), key) = desc(c);
         let t = self.panels[p].tab();
         let pinned = c == Cmd::Pin && self.pins.contains(&t.path);
         let is_on = c == Cmd::Split && !self.single || c == Cmd::Hidden && self.hidden;
@@ -18,20 +18,22 @@ impl Browser {
         let title = match c {
             Cmd::Pin if pinned => {
                 glyph = "\u{e735}";
-                "移除收藏"
+                crate::tr!("移除收藏", "お気に入りから削除", "Remove from favorites")
             }
-            Cmd::Rename if t.selected.len() > 1 => "批次改名",
-            Cmd::Split if self.single => "切換為雙欄",
-            Cmd::Split => "切換為單欄",
-            Cmd::Extract if t.selected.is_empty() => "全部解壓縮至…",
+            Cmd::Rename if t.selected.len() > 1 => crate::tr!("批次改名", "一括で名前を変更", "Batch rename"),
+            Cmd::Split if self.single => crate::tr!("切換為雙欄", "2 画面に切り替え", "Switch to two panes"),
+            Cmd::Split => crate::tr!("切換為單欄", "1 画面に切り替え", "Switch to one pane"),
+            Cmd::Extract if t.selected.is_empty() => crate::tr!("全部解壓縮至…", "すべて展開…", "Extract all to…"),
             _ => name,
         };
         let caption = match c {
-            Cmd::Delete => "回收",
-            Cmd::Split => "雙欄",
-            Cmd::Search => "搜尋此處",
-            Cmd::Extract => "解壓縮",
-            Cmd::FullPath => "複製路徑",
+            Cmd::New => crate::tr!("新增資料夾", "新規作成", "New folder"),
+            Cmd::Rename if t.selected.len() > 1 => crate::tr!("批次改名", "一括変更", "Batch rename"),
+            Cmd::Delete => crate::tr!("回收", "ごみ箱", "Recycle"),
+            Cmd::Split => crate::tr!("雙欄", "2 画面", "Split"),
+            Cmd::Search => crate::tr!("搜尋此處", "検索", "Search"),
+            Cmd::Extract => crate::tr!("解壓縮", "展開", "Extract"),
+            Cmd::FullPath => crate::tr!("複製路徑", "パスをコピー", "Copy path"),
             _ => title,
         };
         let fg = match c {
@@ -49,7 +51,7 @@ impl Browser {
             format!("{title}　{key}")
         };
         line()
-            .id(format!("button-{p}-{name}"))
+            .id(format!("button-{p}-{button_id}"))
             .justify_center()
             .flex_shrink_0()
             .rounded(px(CONTROL_RADIUS))
@@ -149,9 +151,13 @@ impl Browser {
                         .cursor_pointer()
                         .hover(|d| d.bg(rgb(HOVER)))
                         .active(|d| d.bg(rgb(BORDER)))
-                        .tooltip(tip("高速搜尋所有已掃描的位置　Ctrl+Shift+F"))
+                        .tooltip(tip(crate::tr!(
+                            "高速搜尋所有已掃描的位置　Ctrl+Shift+F",
+                            "スキャン済みの場所をすべて高速検索　Ctrl+Shift+F",
+                            "Quick search in all scanned locations   Ctrl+Shift+F"
+                        )))
                         .child(icon("\u{e721}", SECONDARY, 15.))
-                        .when(available >= 820., |d| d.child("高速搜尋"))
+                        .when(available >= 820., |d| d.child(crate::tr!("高速搜尋", "高速検索", "Quick search")))
                         .when(available >= 1230., |d| d.child(shortcut("Ctrl+Shift+F")))
                         .on_click(
                             cx.listener(|this, _, w, cx| this.space_open(SpacePage::Find, w, cx)),
@@ -168,7 +174,7 @@ impl Browser {
                         .rounded(px(CONTROL_RADIUS))
                         .cursor_pointer()
                         .hover(|d| d.bg(rgb(HOVER)))
-                        .tooltip(tip("設定"))
+                        .tooltip(tip(crate::tr!("設定", "設定", "Settings")))
                         .child(icon("\u{e713}", SECONDARY, 16.))
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.open_settings(SettingsPage::Appearance, w, cx);
@@ -186,7 +192,7 @@ impl Browser {
                         .cursor_pointer()
                         .when(self.more_open, |d| d.bg(rgb(MINT)))
                         .hover(|d| d.bg(rgb(HOVER)))
-                        .tooltip(tip("更多檔案與檢視操作"))
+                        .tooltip(tip(crate::tr!("更多檔案與檢視操作", "その他のファイル操作と表示オプション", "More file and view options")))
                         .child(icon("\u{e712}", SECONDARY, 16.))
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.focus.focus(w, cx);
@@ -206,7 +212,7 @@ impl Browser {
             return status;
         }
         let message = if self.pending > 0 {
-            format!("處理中 {} 項　{}", self.pending, self.status)
+            crate::tf!("處理中 {} 項　{}", "{} 件を処理中　{}", "Processing {} · {}", self.pending, self.status)
         } else {
             self.status.clone()
         };
@@ -252,7 +258,7 @@ impl Browser {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(icon("\u{e72e}", TEAL, 14.))
-                    .child("查詢檔案占用")
+                    .child(crate::tr!("查詢檔案占用", "使用中のアプリを確認", "Check file locks"))
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.show_locks(this.failed_paths.clone(), w, cx)
                     })),
@@ -280,28 +286,34 @@ impl Browser {
                 }
                 let (_, _, key) = desc(cmd);
                 let enabled = self.can(cmd);
-                let name = match (cmd == Cmd::ToOther, self.active) {
-                    (true, 0) if archive => "解壓至右欄",
-                    (true, _) if archive => "解壓至左欄",
-                    (true, 0) => "複製至右欄",
-                    (true, _) => "複製至左欄",
-                    (false, 0) => "移至右欄",
-                    _ => "移至左欄",
+                let (id, name) = match (cmd == Cmd::ToOther, self.active) {
+                    (true, 0) if archive => ui_label!("解壓至右欄", "右側に展開", "Extract to right"),
+                    (true, _) if archive => ui_label!("解壓至左欄", "左側に展開", "Extract to left"),
+                    (true, 0) => ui_label!("複製至右欄", "右側にコピー", "Copy to right"),
+                    (true, _) => ui_label!("複製至左欄", "左側にコピー", "Copy to left"),
+                    (false, 0) => ui_label!("移至右欄", "右側に移動", "Move to right"),
+                    _ => ui_label!("移至左欄", "左側に移動", "Move to left"),
                 };
                 let help = if count == 0 {
-                    "請先選取檔案或資料夾".to_owned()
+                    crate::tr!("請先選取檔案或資料夾", "先にファイルかフォルダーを選択してください", "Select files or folders first").to_owned()
                 } else if !enabled {
-                    "另一欄正在讀取或無法寫入，請選擇可用的資料夾".to_owned()
+                    crate::tr!(
+                        "另一欄正在讀取或無法寫入，請選擇可用的資料夾",
+                        "反対側は読み込み中か書き込み不可です。書き込み可能なフォルダーを選んでください",
+                        "The other pane is loading or read-only. Choose a writable folder."
+                    ).to_owned()
                 } else {
-                    format!(
+                    crate::tf!(
                         "{name}　{key}\n{count} 個項目 → {}",
+                        "{name}　{key}\n{count} 項目 → {}",
+                        "{name}   {key}\nItems ({count}) → {}",
                         destination.path.display()
                     )
                 };
                 let ink = if enabled { TEAL } else { DIM };
                 footer = footer.child(
                     line()
-                        .id(name)
+                        .id(id)
                         .flex_shrink_0()
                         .gap(px(6.))
                         .px_2()

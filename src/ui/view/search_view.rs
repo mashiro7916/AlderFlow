@@ -4,7 +4,14 @@ use super::*;
 use crate::space::{self, search_data::Preset};
 use std::sync::atomic::Ordering;
 
-const MODES: [&str; 3] = ["一般", "模糊", "正規表示式"];
+fn mode_name(mode: u8) -> &'static str {
+    match mode {
+        0 => crate::tr!("一般", "通常", "Standard"),
+        1 => crate::tr!("模糊", "あいまい", "Fuzzy"),
+        _ => crate::tr!("正規表示式", "正規表現", "Regex"),
+    }
+}
+
 fn button(
     id: impl Into<ElementId>,
     glyph: &'static str,
@@ -80,7 +87,7 @@ fn menu_box(key: &'static str, height: f32) -> Stateful<Div> {
 fn preset_name(q: &Preset) -> String {
     let mut parts = Vec::new();
     if q.mode != 0 {
-        parts.push(MODES[q.mode.min(2) as usize].to_owned());
+        parts.push(mode_name(q.mode).to_owned());
     }
     if !q.text.trim().is_empty() {
         parts.push(q.text.clone());
@@ -124,10 +131,10 @@ impl Browser {
             if legacy {
                 s.cfg.saved.retain(|text| text != &preset.text);
             }
-            s.info("已移除搜尋收藏。");
+            s.info(crate::tr!("已移除搜尋收藏。", "保存した検索を削除しました。", "Saved search removed."));
         } else {
             s.cfg.searches.push(preset);
-            s.info("已收藏搜尋條件與範圍。");
+            s.info(crate::tr!("已收藏搜尋條件與範圍。", "検索条件と範囲を保存しました。", "Search filters and scope saved."));
         }
         s.save();
         cx.notify();
@@ -148,20 +155,20 @@ impl Browser {
             .gap(px(6.))
             .flex_shrink_0()
             .child(
-                button("find-all", "\u{e9f9}", "已掃描位置", scope.is_none())
+                button("find-all", "\u{e9f9}", crate::tr!("已掃描位置", "スキャン済みの場所", "Scanned locations"), scope.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.search_scope(None, cx))),
             )
             .child(
                 button(
                     "find-current",
                     "\u{e8b7}",
-                    "目前資料夾",
+                    crate::tr!("目前資料夾", "現在のフォルダー", "Current folder"),
                     scope.as_ref() == Some(&current),
                 )
                 .tooltip(tip(if local {
                     current.display().to_string()
                 } else {
-                    "請先在檔案欄開啟本機資料夾".into()
+                    crate::tr!("請先在檔案欄開啟本機資料夾", "先にファイルペインでローカルフォルダーを開いてください", "Open a local folder in the file pane first").into()
                 }))
                 .when(!local, |d| d.opacity(0.4))
                 .when(local, |d| {
@@ -171,7 +178,7 @@ impl Browser {
                 }),
             )
             .child(
-                button("find-choose", "\u{e838}", "選擇資料夾…", false)
+                button("find-choose", "\u{e838}", crate::tr!("選擇資料夾…", "フォルダーを選択…", "Choose folder…"), false)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_search_folder(cx))),
             );
         menu = menu.child(top);
@@ -238,7 +245,7 @@ impl Browser {
         }
         div().flex().flex_col().min_h_0().child(
             menu.child(roots)
-                .child(minor("未掃描的位置會建立暫時清單，不改動空間分析範圍。").flex_shrink_0()),
+                .child(minor(crate::tr!("未掃描的位置會建立暫時清單，不改動空間分析範圍。", "未スキャンの場所には一時リストを作成します。容量分析の範囲は変わりません。", "Unscanned locations use a temporary list. Your disk usage scope stays the same.")).flex_shrink_0()),
         )
     }
 
@@ -246,9 +253,9 @@ impl Browser {
         let mode = self.space.find.mode;
         let mut menu = menu_box("mode-options", 184.);
         for (i, (name, description)) in [
-            ("一般", "用空格分隔關鍵字，可搭配 *、?、OR、NOT"),
-            ("模糊", "容許少量錯字或相鄰字母顛倒，短詞仍精確比對"),
-            ("正規表示式", "將整段當作檔名規則，例如 ^IMG_\\d{4}\\.jpg$"),
+            (crate::tr!("一般", "通常", "Standard"), crate::tr!("用空格分隔關鍵字，可搭配 *、?、OR、NOT", "キーワードは空白で区切ります。*、?、OR、NOT も使えます", "Separate keywords with spaces. You can use *, ?, OR and NOT.")),
+            (crate::tr!("模糊", "あいまい", "Fuzzy"), crate::tr!("容許少量錯字或相鄰字母顛倒，短詞仍精確比對", "軽微な誤字や隣り合う文字の入れ替えを許容します。短い語は完全一致で検索します", "Allows small typos and swapped adjacent letters. Short words must match exactly.")),
+            (crate::tr!("正規表示式", "正規表現", "Regex"), crate::tr!("將整段當作檔名規則，例如 ^IMG_\\d{4}\\.jpg$", "入力全体をファイル名のパターンとして使用します。例 ^IMG_\\d{4}\\.jpg$", "Use the full query as a filename pattern, e.g. ^IMG_\\d{4}\\.jpg$")),
         ]
         .into_iter()
         .enumerate()
@@ -286,11 +293,11 @@ impl Browser {
         }
         div().flex().flex_col().min_h_0().child(
             menu.child(
-                minor("例　(東京 OR 大阪) ext:mp4 -備份　　path:D:\\Travel　　size:1GB..5GB")
+                minor(crate::tr!("例　(東京 OR 大阪) ext:mp4 -備份　　path:D:\\Travel　　size:1GB..5GB", "例　(東京 OR 大阪) ext:mp4 -バックアップ　　path:D:\\Travel　　size:1GB..5GB", "Example　(Tokyo OR Osaka) ext:mp4 -backup　　path:D:\\Travel　　size:1GB..5GB"))
                     .flex_shrink_0(),
             )
             .child(
-                minor("媒體　width:>=1920 height:>=1080 duration:>10m codec:H264").flex_shrink_0(),
+                minor(crate::tr!("媒體　width:>=1920 height:>=1080 duration:>10m codec:H264", "メディア　width:>=1920 height:>=1080 duration:>10m codec:H264", "Media　width:>=1920 height:>=1080 duration:>10m codec:H264")).flex_shrink_0(),
             ),
         )
     }
@@ -299,7 +306,7 @@ impl Browser {
         let mut panel = menu_box("saved-options", 185.);
         if saved.is_empty() {
             panel = panel.child(minor(
-                "點搜尋框旁的星號，即可收藏目前的查詢、模式、範圍與篩選條件。",
+                crate::tr!("點搜尋框旁的星號，即可收藏目前的查詢、模式、範圍與篩選條件。", "検索欄の横の星をクリックすると、検索語、モード、範囲、フィルターを保存できます。", "Click the star next to the search box to save the query, mode, scope and filters."),
             ));
         }
         for (i, preset) in saved.iter().enumerate() {
@@ -333,7 +340,7 @@ impl Browser {
                     )
                     .child(
                         button(("remove-saved", i), "\u{e711}", "", false)
-                            .tooltip(tip("移除收藏"))
+                            .tooltip(tip(crate::tr!("移除收藏", "保存した検索を削除", "Remove saved search")))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.toggle_search_preset(remove.clone(), cx)
                             })),
@@ -356,9 +363,9 @@ impl Browser {
         let inline = width >= 936.;
         let active = labels(&f.filters);
         let title = if f.mode == 2 && compact {
-            "正規"
+            crate::tr!("正規", "正規", "Regex")
         } else {
-            MODES[f.mode as usize]
+            mode_name(f.mode)
         };
         let mut body = div()
             .flex()
@@ -397,7 +404,7 @@ impl Browser {
                                 .justify_center()
                                 .cursor_pointer()
                                 .hover(|d| d.bg(rgb(SOFT)))
-                                .tooltip(tip("清除關鍵字"))
+                                .tooltip(tip(crate::tr!("清除關鍵字", "キーワードをクリア", "Clear keywords")))
                                 .child(icon("\u{e711}", MUTED, 12.))
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     this.space
@@ -412,7 +419,7 @@ impl Browser {
             .child(
                 button("find-mode", "", title, f.menu == 4 || f.mode != 0)
                     .child(icon("\u{e70d}", MUTED, 10.))
-                    .tooltip(tip("搜尋模式與語法範例"))
+                    .tooltip(tip(crate::tr!("搜尋模式與語法範例", "検索モードと構文の例", "Search modes and syntax examples")))
                     .on_click(cx.listener(|this, _, _, cx| this.search_menu(4, cx))),
             )
             .child(
@@ -423,9 +430,9 @@ impl Browser {
                     starred,
                 )
                 .tooltip(tip(if starred {
-                    "移除收藏"
+                    crate::tr!("移除收藏", "保存した検索を削除", "Remove saved search")
                 } else {
-                    if can_save { "收藏目前的搜尋條件與範圍" } else { "輸入關鍵字或選擇範圍、篩選條件後即可收藏" }
+                    if can_save { crate::tr!("收藏目前的搜尋條件與範圍", "現在の検索条件と範囲を保存", "Save current search and scope") } else { crate::tr!("輸入關鍵字或選擇範圍、篩選條件後即可收藏", "キーワードを入力するか、範囲やフィルターを選択してから保存してください", "Enter keywords or choose a scope or filter to save this search") }
                 }))
                 .when(can_save, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
@@ -438,7 +445,7 @@ impl Browser {
             .scope
             .as_ref()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "所有已掃描位置".into());
+            .unwrap_or_else(|| crate::tr!("所有已掃描位置", "スキャン済みのすべての場所", "All scanned locations").into());
         let options = line()
             .when(!inline, |d| d.w_full())
             .gap_2()
@@ -458,7 +465,7 @@ impl Browser {
                     .border_color(rgb(if f.menu == 1 { ACTIVE_LINE } else { CONTROL }))
                     .when(f.menu == 1, |d| d.bg(rgb(MINT)))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .tooltip(tip(format!("搜尋範圍　{scope_name}")))
+                    .tooltip(tip(crate::tf!("搜尋範圍　{scope_name}", "検索範囲　{scope_name}", "Search scope　{scope_name}")))
                     .child(icon("\u{e8b7}", TEAL, 14.))
                     .child(
                         div()
@@ -475,9 +482,9 @@ impl Browser {
                     "find-filters",
                     "\u{e71c}",
                     if active.is_empty() {
-                        "篩選".into()
+                        crate::tr!("篩選", "絞り込み", "Filters").into()
                     } else {
-                        format!("篩選  {}", active.len())
+                        crate::tf!("篩選  {}", "絞り込み  {}", "Filters  {}", active.len())
                     },
                     f.menu == 2 || !active.is_empty(),
                 )
@@ -487,7 +494,7 @@ impl Browser {
                 button(
                     "find-saved",
                     "\u{e728}",
-                    if compact { "收藏" } else { "搜尋收藏" },
+                    if compact { crate::tr!("收藏", "保存済み", "Saved") } else { crate::tr!("搜尋收藏", "保存した検索", "Saved searches") },
                     f.menu == 3,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.search_menu(3, cx))),
@@ -498,10 +505,10 @@ impl Browser {
                     button(
                         "find-cancel",
                         "\u{e71a}",
-                        if compact || inline { "" } else { "停止" },
+                        if compact || inline { "" } else { crate::tr!("停止", "停止", "Stop") },
                         false,
                     )
-                    .tooltip(tip("停止目前搜尋"))
+                    .tooltip(tip(crate::tr!("停止目前搜尋", "現在の検索を停止", "Stop this search")))
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_search(cx))),
                 )
             })
@@ -509,9 +516,9 @@ impl Browser {
                 d.child(
                     button("find-refresh", "\u{e72c}", "", false)
                         .tooltip(tip(if f.use_temp {
-                            "重新讀取這個位置　F5"
+                            crate::tr!("重新讀取這個位置　F5", "この場所を再読み込み　F5", "Reload this location　F5")
                         } else {
-                            "重新掃描已設定的位置　F5"
+                            crate::tr!("重新掃描已設定的位置　F5", "設定済みの場所を再スキャン　F5", "Rescan configured locations　F5")
                         }))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_search(cx))),
                 )
@@ -534,7 +541,7 @@ impl Browser {
                 .id("filter-tags")
                 .h(px(32.))
                 .overflow_x_scroll();
-            badges = badges.child(button("reset-filters", "", "清除篩選", false).on_click(
+            badges = badges.child(button("reset-filters", "", crate::tr!("清除篩選", "絞り込みを解除", "Clear filters"), false).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.space.find.filters = [0; 7];
                     this.space_search(cx);
@@ -564,12 +571,12 @@ impl Browser {
         let issue = source.and_then(|q| q.failure.as_ref()).or(f.error.as_ref());
         if let Some(message) = issue {
             let problem = if source.is_some_and(|q| q.failure.is_some()) {
-                "無法讀取搜尋位置"
+                crate::tr!("無法讀取搜尋位置", "検索場所を読み取れません", "Can’t read the search location")
             } else {
-                "無法套用搜尋條件"
+                crate::tr!("無法套用搜尋條件", "検索条件を適用できません", "Can’t apply search filters")
             };
             return body.child(hint_box(problem, message.clone()).child(
-                button("retry-query", "", "重新搜尋", false).on_click(cx.listener(
+                button("retry-query", "", crate::tr!("重新搜尋", "再検索", "Search again"), false).on_click(cx.listener(
                     |this, _, _, cx| {
                         if this
                             .space
@@ -592,36 +599,36 @@ impl Browser {
             let count = src.life.status.lock().map(|v| v.1).unwrap_or(0);
             return body.child(hint_box(
                 if f.use_temp {
-                    "正在讀取所選位置"
+                    crate::tr!("正在讀取所選位置", "選択した場所を読み込み中", "Reading selected location")
                 } else {
-                    "正在準備搜尋"
+                    crate::tr!("正在準備搜尋", "検索を準備中", "Preparing search")
                 },
                 if count > 0 {
-                    format!("已讀取 {count} 項")
+                    crate::tf!("已讀取 {count} 項", "{count} 件を読み込みました", "{count} items read")
                 } else {
-                    "正在建立檔案清單，仍可輸入關鍵字。".into()
+                    crate::tr!("正在建立檔案清單，仍可輸入關鍵字。", "ファイル一覧を作成中です。キーワードは入力できます。", "Building the file list. You can still enter keywords.").into()
                 },
             ));
         }
         if source.is_none() {
             if s.index_active() {
-                return body.child(hint_box("正在載入檔案清單", "完成後會自動套用目前條件。"));
+                return body.child(hint_box(crate::tr!("正在載入檔案清單", "ファイル一覧を読み込み中", "Loading file list"), crate::tr!("完成後會自動套用目前條件。", "読み込み後、現在の条件を自動的に適用します。", "Your current filters will be applied automatically.")));
             }
             return body.child(
                 hint_box(
-                    "先選擇搜尋位置",
-                    "直接搜尋資料夾，或到空間分析建立可重複使用的索引。",
+                    crate::tr!("先選擇搜尋位置", "検索場所を選択してください", "Choose a search location"),
+                    crate::tr!("直接搜尋資料夾，或到空間分析建立可重複使用的索引。", "フォルダーを直接検索するか、容量分析で再利用できるインデックスを作成してください。", "Search a folder directly or build a reusable index in Disk usage."),
                 )
                 .child(
                     line()
                         .gap_2()
                         .child(
-                            button("empty-find-folder", "\u{e8b7}", "選擇資料夾", true).on_click(
+                            button("empty-find-folder", "\u{e8b7}", crate::tr!("選擇資料夾", "フォルダーを選択", "Choose folder"), true).on_click(
                                 cx.listener(|this, _, _, cx| this.pick_search_folder(cx)),
                             ),
                         )
                         .child(
-                            button("empty-find-index", "", "前往空間分析", false).on_click(
+                            button("empty-find-index", "", crate::tr!("前往空間分析", "容量分析を開く", "Open Disk usage"), false).on_click(
                                 cx.listener(|this, _, w, cx| {
                                     this.space_page(SpacePage::Home, w, cx)
                                 }),
@@ -632,16 +639,14 @@ impl Browser {
         }
         let summary = if s.searching {
             if f.media {
-                format!(
-                    "正在篩選媒體屬性　已檢查 {} 項",
+                crate::tf!("正在篩選媒體屬性　已檢查 {} 項", "メディアの属性で絞り込み中　{} 件を確認済み", "Filtering media properties　{} items checked",
                     f.progress.load(Ordering::Relaxed)
                 )
             } else {
-                "搜尋中…".to_owned()
+                crate::tr!("搜尋中…", "検索中…", "Searching…").to_owned()
             }
         } else {
-            format!(
-                "{} 項　　{}　　{} ms",
+            crate::tf!("{} 項　　{}　　{} ms", "{} 件　　{}　　{} ms", "{} items　　{}　　{} ms",
                 s.matches.len(),
                 format_bytes(f.bytes),
                 f.elapsed
@@ -672,11 +677,11 @@ impl Browser {
             );
         } else {
             let label = if src.pending {
-                "建立快速索引中"
+                crate::tr!("建立快速索引中", "高速インデックスを作成中", "Building quick index")
             } else if f.use_temp {
-                "暫時範圍 · 即時更新"
+                crate::tr!("暫時範圍 · 即時更新", "一時範囲 · リアルタイム更新", "Temporary scope · Live")
             } else {
-                "已掃描位置 · 即時更新"
+                crate::tr!("已掃描位置 · 即時更新", "スキャン済み · リアルタイム更新", "Scanned locations · Live")
             };
             info = info
                 .child(div().flex_1().min_w_0())
@@ -691,11 +696,11 @@ impl Browser {
         }
         body.child(
             hint_box(
-                "找不到符合條件的項目",
-                "試著縮短關鍵字、放寬篩選條件或切換搜尋位置。",
+                crate::tr!("找不到符合條件的項目", "一致する項目がありません", "No matches found"),
+                crate::tr!("試著縮短關鍵字、放寬篩選條件或切換搜尋位置。", "キーワードを短くするか、条件を緩めるか、検索場所を変更してください。", "Try shorter keywords, fewer filters or another location."),
             )
             .child(
-                button("reset-query", "", "清除條件並保留位置", false).on_click(cx.listener(
+                button("reset-query", "", crate::tr!("清除條件並保留位置", "場所を変えずに条件をクリア", "Clear filters and keep location"), false).on_click(cx.listener(
                     |this, _, w, cx| {
                         let preset = Preset {
                             scope: this.space.find.scope.clone(),

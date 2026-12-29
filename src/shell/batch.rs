@@ -46,8 +46,16 @@ fn check_batch(changes: &mut [Change]) {
     let mut targets = HashMap::with_capacity(changes.len());
     for i in 0..changes.len() {
         if let Some(previous) = sources.insert(key(&changes[i].source), i) {
-            mark(changes, previous, "來源項目重複或僅大小寫不同");
-            mark(changes, i, "來源項目重複或僅大小寫不同");
+            mark(changes, previous, crate::tr!(
+                "來源項目重複或僅大小寫不同",
+                "元の項目が重複しているか、大文字と小文字だけが異なります",
+                "Source items are identical or differ only by case"
+            ));
+            mark(changes, i, crate::tr!(
+                "來源項目重複或僅大小寫不同",
+                "元の項目が重複しているか、大文字と小文字だけが異なります",
+                "Source items are identical or differ only by case"
+            ));
         }
     }
 
@@ -58,8 +66,16 @@ fn check_batch(changes: &mut [Change]) {
         }
         let target = key(&changes[i].source.with_file_name(&changes[i].name));
         if let Some(previous) = targets.insert(target.clone(), i) {
-            mark(changes, previous, "同一資料夾內有重複的目標名稱");
-            mark(changes, i, "同一資料夾內有重複的目標名稱");
+            mark(changes, previous, crate::tr!(
+                "同一資料夾內有重複的目標名稱",
+                "同じフォルダー内で変更後の名前が重複しています",
+                "Duplicate target names in the same folder"
+            ));
+            mark(changes, i, crate::tr!(
+                "同一資料夾內有重複的目標名稱",
+                "同じフォルダー内で変更後の名前が重複しています",
+                "Duplicate target names in the same folder"
+            ));
         }
         if !changes[i].changed {
             continue;
@@ -69,7 +85,11 @@ fn check_batch(changes: &mut [Change]) {
                 mark(
                     changes,
                     i,
-                    "目標是另一個來源，請分批改名，避免連鎖或循環改名",
+                    crate::tr!(
+                        "目標是另一個來源，請分批改名，避免連鎖或循環改名",
+                        "変更先が別の変更元と重複しています。連鎖や循環を避けるため、分けて変更してください",
+                        "A target is also a source. Rename in separate batches to avoid chains or cycles."
+                    ),
                 );
             }
         }
@@ -80,8 +100,16 @@ fn check_batch(changes: &mut [Change]) {
             .filter_map(|ancestor| sources.get(&key(ancestor)).copied())
             .find(|&index| changes[index].changed);
         if let Some(parent) = parent {
-            mark(changes, parent, "請分開重新命名資料夾及其內容");
-            mark(changes, i, "請分開重新命名資料夾及其內容");
+            mark(changes, parent, crate::tr!(
+                "請分開重新命名資料夾及其內容",
+                "フォルダーとその中の項目は別々に名前を変更してください",
+                "Rename the folder and its contents separately"
+            ));
+            mark(changes, i, crate::tr!(
+                "請分開重新命名資料夾及其內容",
+                "フォルダーとその中の項目は別々に名前を変更してください",
+                "Rename the folder and its contents separately"
+            ));
         }
     }
 }
@@ -98,7 +126,11 @@ pub fn plan(items: &[Entry], rule: &Rule) -> Vec<Change> {
             };
             let mut issue = None;
             if item.path.file_name().and_then(OsStr::to_str) != Some(item.name.as_str()) {
-                issue = Some("無法完整辨識原始檔名，請單獨處理".to_owned());
+                issue = Some(crate::tr!(
+                    "無法完整辨識原始檔名，請單獨處理",
+                    "元のファイル名を正しく読み取れません。個別に処理してください",
+                    "Can’t read the full original name. Rename this item separately."
+                ).to_owned());
             }
             let mut name = String::new();
             if rule.date {
@@ -107,7 +139,7 @@ pub fn plan(items: &[Entry], rule: &Rule) -> Vec<Change> {
                         name.push_str(&date.replace('/', "-"));
                         name.push('_');
                     }
-                    None => issue = Some("無法取得修改日期".into()),
+                    None => issue = Some(crate::tr!("無法取得修改日期", "更新日を取得できません", "Date modified is unavailable").into()),
                 }
             }
             name.push_str(&rule.prefix);
@@ -119,7 +151,11 @@ pub fn plan(items: &[Entry], rule: &Rule) -> Vec<Change> {
             name.push_str(&rule.suffix);
             if rule.numbering {
                 if rule.digits > 255 {
-                    issue = Some("序號位數超過檔名上限".into());
+                    issue = Some(crate::tr!(
+                        "序號位數超過檔名上限",
+                        "連番の桁数がファイル名の長さの上限を超えています",
+                        "Sequence digits exceed the file name length limit"
+                    ).into());
                 } else {
                     let number = u64::from(rule.start) + index as u64;
                     let width = rule.digits as usize;
@@ -146,21 +182,41 @@ fn check_target(
     change: &Change,
     spellings: &mut HashMap<PathBuf, HashSet<OsString>>,
 ) -> Result<(), String> {
-    fs::symlink_metadata(&change.source).map_err(|err| format!("無法存取來源：{err}"))?;
+    fs::symlink_metadata(&change.source).map_err(|err| crate::tf!(
+        "無法存取來源：{err}",
+        "元の項目にアクセスできません。{err}",
+        "Can’t access the source. {err}"
+    ))?;
     let target = change.source.with_file_name(&change.name);
     match fs::symlink_metadata(&target) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(format!("無法確認目標是否存在：{err}")),
+        Err(err) => return Err(crate::tf!(
+            "無法確認目標是否存在：{err}",
+            "変更先がすでに存在するか確認できません。{err}",
+            "Couldn’t check whether the target exists. {err}"
+        )),
         Ok(_) => {}
     }
     if key(&target) == key(&change.source) {
-        let parent = change.source.parent().ok_or("找不到上層資料夾")?;
+        let parent = change.source.parent().ok_or(crate::tr!(
+            "找不到上層資料夾",
+            "親フォルダーが見つかりません",
+            "Parent folder not found"
+        ))?;
         if !spellings.contains_key(parent) {
-            let entries = fs::read_dir(parent).map_err(|err| format!("無法讀取資料夾：{err}"))?;
+            let entries = fs::read_dir(parent).map_err(|err| crate::tf!(
+                "無法讀取資料夾：{err}",
+                "フォルダーを読み取れません。{err}",
+                "Can’t read the folder. {err}"
+            ))?;
             let names = entries
                 .map(|entry| entry.map(|e| e.file_name()))
                 .collect::<io::Result<HashSet<_>>>()
-                .map_err(|err| format!("無法確認檔名大小寫：{err}"))?;
+                .map_err(|err| crate::tf!(
+                    "無法確認檔名大小寫：{err}",
+                    "ファイル名の大文字と小文字を確認できません。{err}",
+                    "Couldn’t check file name capitalization. {err}"
+                ))?;
             spellings.insert(parent.to_path_buf(), names);
         }
         let names = &spellings[parent];
@@ -173,7 +229,7 @@ fn check_target(
             return Ok(());
         }
     }
-    Err(format!("「{}」已存在，不能覆寫", change.name))
+    Err(crate::tf!("「{}」已存在，不能覆寫", "「{}」はすでに存在するため上書きできません", "“{}” already exists and can’t be overwritten", change.name))
 }
 
 fn move_without_replacing(source: &Path, target: &Path) -> windows::core::Result<()> {
@@ -204,21 +260,25 @@ pub fn apply(changes: &mut [Change], completed: &mut usize) -> Result<String, St
         .filter_map(|c| c.issue.as_deref().map(|issue| (&c.source, issue)));
     if let Some((source, issue)) = issues.next() {
         let count = 1 + issues.count();
-        return Err(format!(
+        return Err(crate::tf!(
             "未重新命名任何項目，共 {count} 項有問題。{}：{issue}",
+            "名前は変更されませんでした。{count} 件に問題があります。{}（{issue}）",
+            "No items were renamed. Issues found ({count}). {} — {issue}",
             source.display()
         ));
     }
 
     let total = changes.iter().filter(|change| change.changed).count();
     if total == 0 {
-        return Ok("沒有需要重新命名的項目".into());
+        return Ok(crate::tr!("沒有需要重新命名的項目", "名前を変更する項目はありません", "No items need renaming").into());
     }
     for (done, change) in changes.iter().filter(|change| change.changed).enumerate() {
         let target = change.source.with_file_name(&change.name);
         if let Err(err) = move_without_replacing(&change.source, &target) {
-            return Err(format!(
+            return Err(crate::tf!(
                 "已重新命名 {done} 項，1 項失敗，另有 {} 項未執行。{} → {}：{err}",
+                "{done} 件を変更し、1 件失敗、{} 件は未処理です。{} → {}（{err}）",
+                "Renamed {done} · Failed 1 · Unprocessed {}. {} → {} — {err}",
                 total - done - 1,
                 change.source.display(),
                 change.name,
@@ -226,8 +286,10 @@ pub fn apply(changes: &mut [Change], completed: &mut usize) -> Result<String, St
         }
         *completed += 1;
     }
-    Ok(format!(
+    Ok(crate::tf!(
         "已重新命名 {total} 項，{} 項維持原名",
+        "{total} 件を変更し、{} 件は元の名前を維持しました",
+        "Renamed {total} · Unchanged {}",
         changes.len() - total
     ))
 }

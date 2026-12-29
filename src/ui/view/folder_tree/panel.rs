@@ -64,16 +64,16 @@ impl Browser {
             .when(active, |d| d.bg(rgb(MINT)).text_color(rgb(TEAL)))
             .when(!active, |d| d.hover(|d| d.bg(rgb(HOVER))))
             .child(icon("\u{e8a9}", if active { TEAL } else { MUTED }, 16.))
-            .child(div().flex_1().child("資料夾樹"))
+            .child(div().flex_1().child(crate::tr!("資料夾樹", "フォルダーツリー", "Folder tree")))
             .child(icon(
                 if active { "\u{e76b}" } else { "\u{e76c}" },
                 MUTED,
                 10.,
             ))
             .tooltip(tip(if active {
-                "收合資料夾樹"
+                crate::tr!("收合資料夾樹", "フォルダーツリーを閉じる", "Collapse folder tree")
             } else {
-                "在側欄顯示資料夾樹"
+                crate::tr!("在側欄顯示資料夾樹", "サイドバーにフォルダーツリーを表示", "Show folder tree in sidebar")
             }))
             .on_click(cx.listener(|this, _, w, cx| this.toggle_dock(w, cx)))
     }
@@ -84,17 +84,29 @@ impl Browser {
                 "follow",
                 "\u{e707}",
                 if self.tree_dock.follow {
-                    "跟隨目前位置（已開啟）"
+                    crate::tr!("跟隨目前位置（已開啟）", "現在の場所に追従（オン）", "Follow location (on)")
                 } else {
-                    "跟隨目前位置（已關閉）"
+                    crate::tr!("跟隨目前位置（已關閉）", "現在の場所に追従（オフ）", "Follow location (off)")
                 },
             ),
-            Tool::Here => ("use-current", "\u{e81d}", "將目前開啟的資料夾設為根目錄"),
-            Tool::Reload => ("reload", "\u{e72c}", "重新整理資料夾樹"),
-            Tool::Close => ("hide", "\u{e711}", "收合資料夾樹"),
-            Tool::New => ("new", "\u{e8f4}", "在選取的資料夾內新增資料夾"),
-            Tool::Rename => ("rename", "\u{e8ac}", "重新命名選取的資料夾"),
-            Tool::Clear => ("clear", "\u{e711}", "清除搜尋"),
+            Tool::Here => ("use-current", "\u{e81d}", crate::tr!(
+                "將目前開啟的資料夾設為根目錄",
+                "現在のフォルダーをルートに設定",
+                "Set current folder as root"
+            )),
+            Tool::Reload => ("reload", "\u{e72c}", crate::tr!("重新整理資料夾樹", "フォルダーツリーを更新", "Refresh folder tree")),
+            Tool::Close => ("hide", "\u{e711}", crate::tr!("收合資料夾樹", "フォルダーツリーを閉じる", "Collapse folder tree")),
+            Tool::New => ("new", "\u{e8f4}", crate::tr!(
+                "在選取的資料夾內新增資料夾",
+                "選択したフォルダー内にフォルダーを作成",
+                "Create a folder in the selected folder"
+            )),
+            Tool::Rename => ("rename", "\u{e8ac}", crate::tr!(
+                "重新命名選取的資料夾",
+                "選択したフォルダーの名前を変更",
+                "Rename selected folder"
+            )),
+            Tool::Clear => ("clear", "\u{e711}", crate::tr!("清除搜尋", "検索をクリア", "Clear search")),
         };
         let active = matches!(tool, Tool::Follow) && self.tree_dock.follow;
         line()
@@ -221,7 +233,7 @@ impl Browser {
         }
         let link = path.clone();
         let tip_text = match error {
-            Some(s) => format!("{}\n{s}　點箭頭重試", path.display()),
+            Some(s) => crate::tf!("{}\n{s}　點箭頭重試", "{}\n{s}　矢印をクリックして再試行", "{}\n{s} · Click the arrow to retry", path.display()),
             None => path.display().to_string(),
         };
         let mut label = div()
@@ -309,7 +321,7 @@ impl Browser {
                     .truncate()
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("資料夾樹"),
+                    .child(crate::tr!("資料夾樹", "フォルダーツリー", "Folder tree")),
             )
             .child(self.tree_tool(Tool::Follow, true, cx))
             .child(self.tree_tool(
@@ -380,7 +392,7 @@ impl Browser {
         );
         if !searching {
             let caption = if read_only {
-                "壓縮檔內唯讀".to_owned()
+                crate::tr!("壓縮檔內唯讀", "圧縮ファイル内は読み取り専用", "Archive is read-only").to_owned()
             } else {
                 title(target)
             };

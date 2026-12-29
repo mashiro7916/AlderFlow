@@ -82,8 +82,8 @@ impl Browser {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(line().w(px(24.)).justify_center().child(basket_check(all, enabled && !all)))
-                    .child(minor(format!("已勾選 {selected} / {total}")).text_color(rgb(INK)))
-                    .tooltip(tip(if all { "取消全選" } else { "全選" }))
+                    .child(minor(crate::tf!("已勾選 {selected} / {total}", "{selected} / {total} 件を選択", "{selected} of {total} checked")).text_color(rgb(INK)))
+                    .tooltip(tip(if all { crate::tr!("取消全選", "選択を解除", "Clear selection") } else { crate::tr!("全選", "すべて選択", "Select all") }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(Modal::Basket { drag_excluded, .. }) = &mut this.dialog {
                             drag_excluded.clear();
@@ -95,7 +95,11 @@ impl Browser {
                         }
                     })),
             )
-            .child(div().flex_1().min_w_0().child(minor("勾選只影響拖曳。直接拖曳檔名可帶出單一項目。")))
+            .child(div().flex_1().min_w_0().child(minor(crate::tr!(
+                "勾選只影響拖曳。直接拖曳檔名可帶出單一項目。",
+                "チェックはドラッグ時のみ有効です。1 件だけなら名前をドラッグします。",
+                "Checks only affect dragging. Drag a name for a single item."
+            ))))
             .child(
                 line()
                     .id("basket-drag-out")
@@ -112,11 +116,15 @@ impl Browser {
                     .text_color(rgb(tone))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(icon("\u{e7c2}", tone, 15.))
-                    .child(if all { "拖曳全部" } else { "拖曳已選" })
+                    .child(if all { crate::tr!("拖曳全部", "すべてドラッグ", "Drag all") } else { crate::tr!("拖曳已選", "選択分をドラッグ", "Drag checked") })
                     .tooltip(tip(if enabled {
-                        "按住並拖到 Google Drive、郵件或其他支援檔案拖放的程式。原檔會保留。"
+                        crate::tr!(
+                            "按住並拖到 Google Drive、郵件或其他支援檔案拖放的程式。原檔會保留。",
+                            "Google ドライブ、メールなど、対応するアプリにドラッグできます。元のファイルは残ります。",
+                            "Drag to Google Drive, email, or another app that accepts files. Originals are kept."
+                        )
                     } else {
-                        "先勾選要拖出的項目"
+                        crate::tr!("先勾選要拖出的項目", "先にドラッグする項目を選択してください", "Check the items to drag first")
                     }))
                     .when(enabled, |d| {
                         d.cursor(CursorStyle::OpenHand)
@@ -138,10 +146,12 @@ impl Browser {
         }
         let n = self.basket.len() - old;
         if n == 0 {
-            self.info("這些項目已在暫存籃中")
+            self.info(crate::tr!("這些項目已在暫存籃中", "すでにバスケットに入っています", "These items are already in the basket"))
         } else {
-            self.info(format!(
+            self.info(crate::tf!(
                 "已加入 {n} 個項目，暫存籃共 {} 個",
+                "{n} 件追加しました。バスケットは合計 {} 件です",
+                "Added {n} · {} in basket",
                 self.basket.len()
             ))
         }
@@ -165,7 +175,11 @@ impl Browser {
             .text_color(rgb(INK))
             .text_size(px(13.))
             .hover(|d| d.bg(rgb(HOVER)))
-            .tooltip(tip("開啟暫存籃   Ctrl+Shift+B\n可直接拖入檔案及資料夾"))
+            .tooltip(tip(crate::tr!(
+                "開啟暫存籃   Ctrl+Shift+B\n可直接拖入檔案及資料夾",
+                "バスケットを開く   Ctrl+Shift+B\nファイルやフォルダーをここにドラッグできます",
+                "Open basket   Ctrl+Shift+B\nDrop files and folders here"
+            )))
             .drag_over::<DragFiles>(|d, _, _, _| d.bg(rgb(MINT)).border_color(rgb(TEAL)))
             .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(rgb(MINT)).border_color(rgb(TEAL)))
             .on_drop(cx.listener(|this, f: &DragFiles, _, cx| {
@@ -176,7 +190,7 @@ impl Browser {
             }))
             .on_click(cx.listener(|this, _, w, cx| this.act(Cmd::ShowBasket, w, cx)))
             .child(icon("\u{e7bf}", if total > 0 { TEAL } else { MUTED }, 16.))
-            .child("暫存籃")
+            .child(crate::tr!("暫存籃", "バスケット", "Basket"))
             .when(total > 0, |d| {
                 d.child(
                     minor(total.to_string())
@@ -192,7 +206,11 @@ impl Browser {
                     .size(px(24.))
                     .rounded_md()
                     .flex_shrink_0()
-                    .tooltip(tip("將選取項目加入暫存籃   Ctrl+B"))
+                    .tooltip(tip(crate::tr!(
+                        "將選取項目加入暫存籃   Ctrl+B",
+                        "選択項目をバスケットに追加   Ctrl+B",
+                        "Add selection to basket   Ctrl+B"
+                    )))
                     .when(enabled, |d| {
                         d.bg(rgb(MINT))
                             .hover(|d| d.border_1().border_color(rgb(TEAL)))
@@ -214,7 +232,7 @@ impl Browser {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("選擇目的資料夾".into()),
+            prompt: Some(crate::tr!("選擇目的資料夾", "保存先フォルダーを選択", "Choose destination folder").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = choosing.await;
@@ -230,7 +248,11 @@ impl Browser {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => this.problem = "無法開啟資料夾選擇視窗".into(),
+                    _ => this.problem = crate::tr!(
+                        "無法開啟資料夾選擇視窗",
+                        "フォルダー選択画面を開けません",
+                        "Couldn’t open the folder picker"
+                    ).into(),
                 }
                 cx.notify()
             });
@@ -255,8 +277,10 @@ impl Browser {
                 .iter()
                 .find(|p| p.ancestors().skip(1).any(|a| sources.contains(a)))
             {
-                self.problem = format!(
+                self.problem = crate::tf!(
                     "已包含上層資料夾，請先從暫存籃移除「{}」或其上層。",
+                    "親フォルダーも含まれています。先に「{}」か親フォルダーをバスケットから外してください。",
+                    "The basket also contains a parent folder. Remove “{}” or its parent first.",
                     title(item)
                 );
                 cx.notify();
@@ -300,7 +324,11 @@ impl Browser {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(basket_check(checked, false))
-                    .tooltip(tip(if checked { "不加入整批拖曳" } else { "加入整批拖曳" }))
+                    .tooltip(tip(if checked { crate::tr!("不加入整批拖曳", "一括ドラッグから除外", "Exclude from group drag") } else { crate::tr!(
+                        "加入整批拖曳",
+                        "一括ドラッグに含める",
+                        "Include in group drag"
+                    ) }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(Modal::Basket { drag_excluded, .. }) = &mut this.dialog {
                             if !drag_excluded.remove(&key) {
@@ -317,7 +345,7 @@ impl Browser {
                     .min_w_0()
                     .flex_1()
                     .cursor(CursorStyle::OpenHand)
-                    .tooltip(tip(format!("{path}\n拖曳此項目到其他程式")))
+                    .tooltip(tip(crate::tf!("{path}\n拖曳此項目到其他程式", "{path}\n他のアプリにドラッグ", "{path}\nDrag this item to another app")))
                     .on_drag(BasketDrag::One(p.clone()), |drag, _, _, cx| {
                         cx.new(|_| drag.clone())
                     })
@@ -340,7 +368,11 @@ impl Browser {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(icon("\u{e711}", MUTED, 12.))
-                    .tooltip(tip("從暫存籃移除，原始檔案不變"))
+                    .tooltip(tip(crate::tr!(
+                        "從暫存籃移除，原始檔案不變",
+                        "元のファイルを残してバスケットから外す",
+                        "Remove from basket and keep the original"
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if i < this.basket.len() {
                             let removed = this.basket.remove(i);
@@ -363,8 +395,8 @@ impl Browser {
     ) -> Div {
         let count = self.basket.len();
         let ready = count > 0 && self.pending == 0;
-        let titlebar = modal_header("\u{e7bf}", "暫存籃", TEAL)
-            .child(minor(format!("{count} 個項目")))
+        let titlebar = modal_header("\u{e7bf}", crate::tr!("暫存籃", "バスケット", "Basket"), TEAL)
+            .child(minor(item_count(count)))
             .child(div().flex_1())
             .child(
                 line()
@@ -375,8 +407,12 @@ impl Browser {
                     .rounded_md()
                     .text_size(px(13.))
                     .text_color(rgb(if count > 0 { MUTED } else { DIM }))
-                    .child("清空暫存籃")
-                    .tooltip(tip("只清除清單，不刪除原始檔案"))
+                    .child(crate::tr!("清空暫存籃", "バスケットを空にする", "Clear basket"))
+                    .tooltip(tip(crate::tr!(
+                        "只清除清單，不刪除原始檔案",
+                        "リストのみを消去し、元のファイルは残します",
+                        "Clear the list and keep the original files"
+                    )))
                     .when(count > 0, |d| {
                         d.cursor_pointer()
                             .hover(|d| d.bg(rgb(HOVER)))
@@ -405,9 +441,13 @@ impl Browser {
                         .mt_2()
                         .text_size(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("暫存籃是空的"),
+                        .child(crate::tr!("暫存籃是空的", "バスケットは空です", "The basket is empty")),
                 )
-                .child(minor("選取檔案後按 Ctrl+B，或拖到側欄的「暫存籃」。"));
+                .child(minor(crate::tr!(
+                    "選取檔案後按 Ctrl+B，或拖到側欄的「暫存籃」。",
+                    "ファイルを選んで Ctrl+B を押すか、サイドバーの「バスケット」にドラッグします。",
+                    "Select files and press Ctrl+B, or drag them to Basket in the sidebar."
+                )));
         } else {
             center = center.child(
                 uniform_list(
@@ -435,7 +475,7 @@ impl Browser {
             .flex_shrink_0()
             .child(icon("\u{e8b7}", GOLD, 17.))
             .child(
-                div().flex_1().min_w_0().child(minor("目的資料夾")).child(
+                div().flex_1().min_w_0().child(minor(crate::tr!("目的資料夾", "保存先フォルダー", "Destination folder"))).child(
                     div()
                         .id("basket-target")
                         .text_size(px(13.))
@@ -457,10 +497,10 @@ impl Browser {
                     .bg(rgb(PAPER))
                     .hover(|d| d.bg(rgb(HOVER)))
                     .text_size(px(13.))
-                    .child("變更位置…")
+                    .child(crate::tr!("變更位置…", "場所を変更…", "Change location…"))
                     .on_click(cx.listener(|this, _, _, cx| this.choose_basket_folder(cx))),
             );
-        let button = |action: BasketAction, name: &'static str, mark: &'static str| {
+        let button = |action: BasketAction, (id, name): UiLabel, mark: &'static str| {
             let primary = ready && action == BasketAction::Copy;
             let tone = if primary {
                 PAPER
@@ -470,7 +510,7 @@ impl Browser {
                 DIM
             };
             line()
-                .id(name)
+                .id(id)
                 .justify_center()
                 .flex_shrink_0()
                 .gap(px(8.))
@@ -492,13 +532,17 @@ impl Browser {
         };
         let foot = modal_footer()
             .child(div().flex_1().min_w_0().child(minor(if self.pending == 0 {
-                "結束程式時會清空暫存籃，原檔不受影響。"
+                crate::tr!(
+                    "結束程式時會清空暫存籃，原檔不受影響。",
+                    "終了時にバスケットを空にします。元のファイルは残ります。",
+                    "The basket clears on exit. Originals are kept."
+                )
             } else {
-                "檔案處理完成後即可操作。"
+                crate::tr!("檔案處理完成後即可操作。", "処理が終わるまでお待ちください。", "Available when file operations finish.")
             })))
-            .child(button(BasketAction::Zip, "壓縮成 ZIP…", "\u{f012}"))
-            .child(button(BasketAction::Move, "移動全部", "\u{e8de}"))
-            .child(button(BasketAction::Copy, "複製全部", "\u{e8c8}"));
+            .child(button(BasketAction::Zip, ui_label!("壓縮成 ZIP…", "ZIP に圧縮…", "Create ZIP…"), "\u{f012}"))
+            .child(button(BasketAction::Move, ui_label!("移動全部", "すべて移動", "Move all"), "\u{e8de}"))
+            .child(button(BasketAction::Copy, ui_label!("複製全部", "すべてコピー", "Copy all"), "\u{e8c8}"));
         modal_backdrop().child(
             modal_surface()
                 .w((bounds.width - px(40.)).min(px(780.)))

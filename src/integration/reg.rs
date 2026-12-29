@@ -232,9 +232,9 @@ impl Key {
 // Shell launches go through the static runtime checker of an installed build.
 // Standalone development builds still point directly at their own executable.
 fn entry_path() -> Result<std::path::PathBuf> {
-    let path = std::env::current_exe().map_err(|e| format!("無法取得程式路徑（{e}）"))?;
+    let path = std::env::current_exe().map_err(|e| crate::tf!("無法取得程式路徑（{e}）", "プログラムのパスを取得できません（{e}）。", "Cannot determine the application path. {e}"))?;
     if crate::storage::installed() {
-        let root = path.parent().and_then(|d| d.parent()).ok_or("無法取得安裝位置")?;
+        let root = path.parent().and_then(|d| d.parent()).ok_or(crate::tr!("無法取得安裝位置", "インストール先を取得できません。", "Cannot find the installation folder."))?;
         return Ok(root.join("AlderFlow.exe"));
     }
     Ok(path)
@@ -283,7 +283,7 @@ fn owner_conflict() -> Result<String> {
         Some(path) => format!(
             "Windows 整合仍由其他位置管理。\n{path}\n\n請在該版本的「Windows 整合」按「還原整合前的設定」。"
         ),
-        None => "舊版的 Windows 整合紀錄沒有程式位置，無法確認還原備份的歸屬。已保留原有設定。".into(),
+        None => crate::tr!("舊版的 Windows 整合紀錄沒有程式位置，無法確認還原備份的歸屬。已保留原有設定。", "以前の Windows 連携にパスがなく、復元先を確認できません。元の設定を保持しました。", "An older Windows integration record has no application path. The existing settings were kept because backup ownership could not be determined.").into(),
     })
 }
 
@@ -292,12 +292,12 @@ fn owner_conflict() -> Result<String> {
 fn require_setup_launcher() -> Result<()> {
     let launcher = Key::get(r"Software\AlderFlow\Install", "Launcher")?
         .and_then(|v| v.text())
-        .ok_or("找不到本次安裝登記的 AlderFlow 啟動器。")?;
+        .ok_or(crate::tr!("找不到本次安裝登記的 AlderFlow 啟動器。", "登録された AlderFlow ランチャーが見つかりません。", "The registered AlderFlow launcher could not be found."))?;
     if !matches_entry(&owner_path(&launcher))? {
         return Err(format!("安裝登記的位置與目前啟動器不符。\n登記位置：{launcher}\n目前位置：{}", entry_path()?.display()));
     }
     if let Some(owner) = Key::get(state(), "Owner")? {
-        let raw = owner.text().ok_or("舊版整合的程式位置格式無效，已保留原有設定。")?;
+        let raw = owner.text().ok_or(crate::tr!("舊版整合的程式位置格式無效，已保留原有設定。", "以前の連携パスが無効です。元の設定を保持しました。", "The previous integration path is invalid. Existing settings were kept."))?;
         if !raw.trim().is_empty() {
             let path = owner_path(&raw);
             if !local_exe(&path) || !matches!(path.try_exists(), Ok(false)) {
@@ -338,9 +338,9 @@ fn uses_shell(o: &Options) -> bool {
 // login entry per user. Hold the shared integration mutex during this check.
 fn check_other_profile() -> Result<()> {
     let (other, name) = if crate::storage::installed() {
-        (DEVELOPMENT, "開發版")
+        (DEVELOPMENT, crate::tr!("開發版", "ローカル版", "local build"))
     } else {
-        (INSTALLED, "安裝版")
+        (INSTALLED, crate::tr!("安裝版", "インストール版", "installed build"))
     };
     let active = Key::get(other, OPTIONS)?.is_some_and(|v| {
         v.text()
@@ -348,8 +348,7 @@ fn check_other_profile() -> Result<()> {
             .is_none_or(|o| uses_shell(&o))
     });
     if active || Key::get(other, BACKUP)?.is_some() {
-        return Err(format!(
-            "AlderFlow {name}已啟用 Windows 整合。請先在{name}按「還原整合前的設定」，再於此版本啟用。"
+        return Err(crate::tf!("AlderFlow {name}已啟用 Windows 整合。請先在{name}按「還原整合前的設定」，再於此版本啟用。", "AlderFlow の{name}で Windows 連携が有効です。先に{name}で設定を元に戻してください。", "Windows integration is active in the AlderFlow {name}. Restore the previous settings in the {name} first."
         ));
     }
     Ok(())
@@ -391,8 +390,8 @@ impl Edits {
         let backup: Backup = match old_record.as_ref() {
             None => Backup::default(),
             Some(value) if value.kind == REG_BINARY.0 => serde_json::from_slice(&value.data)
-                .map_err(|e| format!("無法讀取 Shell 備份，已取消變更（{e}）"))?,
-            Some(_) => return Err("Shell 備份格式錯誤，已取消變更".into()),
+                .map_err(|e| crate::tf!("無法讀取 Shell 備份，已取消變更（{e}）", "シェルのバックアップを読み取れないため、変更を中止しました（{e}）。", "Cannot read the shell backup. Changes cancelled. {e}"))?,
+            Some(_) => return Err(crate::tr!("Shell 備份格式錯誤，已取消變更", "シェルのバックアップ形式が無効です。変更を中止しました。", "Invalid shell backup. Changes cancelled.").into()),
         };
         Ok(Self {
             changes: Vec::new(),
@@ -544,14 +543,14 @@ impl Edits {
         // Emergency restore must also work after the executable was moved.
         let exe = if folders || drives || context || startup {
             let path = entry_path()?;
-            let path = path.to_str().ok_or("程式路徑無法轉換成 Windows 命令列")?;
+            let path = path.to_str().ok_or(crate::tr!("程式路徑無法轉換成 Windows 命令列", "プログラムのパスを Windows のコマンドラインに変換できません。", "Cannot convert the application path to a Windows command line."))?;
             format!(r#""{path}""#)
         } else {
             String::new()
         };
         let start = format!("{exe} --background");
         if startup && start.encode_utf16().count() > 260 {
-            return Err("登入啟動命令超過 Windows Run 的 260 字元限制，請縮短程式路徑".into());
+            return Err(crate::tr!("登入啟動命令超過 Windows Run 的 260 字元限制，請縮短程式路徑", "起動コマンドが 260 文字を超えています。パスを短くしてください。", "Startup command exceeds the Windows Run limit of 260 characters. Shorten the application path.").into());
         }
         self.set(RUN, "AlderFlow", startup.then_some(start.as_str()))?;
 
@@ -632,7 +631,7 @@ impl Edits {
             .map(|v| Value::string(&v));
         let old_owner = Key::get(state(), "Owner")?;
         let owner = match next {
-            Some(_) => Some(Value::string(entry_path()?.to_str().ok_or("程式路徑無法轉換成 Windows 命令列")?)),
+            Some(_) => Some(Value::string(entry_path()?.to_str().ok_or(crate::tr!("程式路徑無法轉換成 Windows 命令列", "プログラムのパスを Windows のコマンドラインに変換できません。", "Cannot convert the application path to a Windows command line."))?)),
             None => None,
         };
         if old_owner != owner {
@@ -690,10 +689,9 @@ impl Edits {
                 }
             }
             if errors.is_empty() {
-                return Err(format!("{reason}，已回復本次變更。"));
+                return Err(crate::tf!("{reason}，已回復本次變更。", "{reason} 今回の変更を元に戻しました。", "{reason} Changes rolled back."));
             }
-            return Err(format!(
-                "{reason}，部分項目未能回復，已保留復原資料。{}",
+            return Err(crate::tf!("{reason}，部分項目未能回復，已保留復原資料。{}", "{reason} 一部の変更を元に戻せないため、復元データを保持しました。{}", "{reason} Some changes could not be reversed. Recovery data was kept. {}",
                 errors.join("、")
             ));
         }
@@ -721,7 +719,7 @@ enum Source {
 
 fn update(mut next: Option<&Options>, source: Source) -> Result<()> {
     if crate::storage::portable() {
-        return Err("攜帶版不修改 Windows 整合設定。".into());
+        return Err(crate::tr!("攜帶版不修改 Windows 整合設定。", "ポータブル版では Windows 連携設定を変更しません。", "The portable version leaves Windows integration unchanged.").into());
     }
     let handle = unsafe {
         CreateMutexW(
@@ -736,7 +734,7 @@ fn update(mut next: Option<&Options>, source: Source) -> Result<()> {
         unsafe {
             let _ = CloseHandle(handle);
         }
-        return Err("其他視窗正在調整 Windows 整合設定，請稍後再試。".into());
+        return Err(crate::tr!("其他視窗正在調整 Windows 整合設定，請稍後再試。", "別のウィンドウで Windows 連携を変更中です。後でもう一度お試しください。", "Another window is updating Windows integration. Try again later.").into());
     }
     let lock = Guard(handle);
     let owned = owns_settings()?;

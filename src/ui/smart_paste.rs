@@ -47,20 +47,28 @@ fn unicode_text() -> Result<Option<String>, String> {
         return Ok(None);
     }
     unsafe {
-        OpenClipboard(None).map_err(|_| "剪貼簿使用中，請稍後再試")?;
+        OpenClipboard(None).map_err(|_| crate::tr!(
+            "剪貼簿使用中，請稍後再試",
+            "クリップボードが使用中です。しばらくしてから再試行してください",
+            "The clipboard is busy. Try again shortly."
+        ))?;
         let _close = Clipboard;
-        let handle = GetClipboardData(fmt).map_err(|_| "無法讀取剪貼簿文字")?;
+        let handle = GetClipboardData(fmt).map_err(|_| crate::tr!(
+            "無法讀取剪貼簿文字",
+            "クリップボードのテキストを読み取れません",
+            "Couldn’t read clipboard text"
+        ))?;
         let h = HGLOBAL(handle.0);
         let len = GlobalSize(h);
         if len == 0 {
             return Ok(None);
         }
         if len > 128 * 1024 * 1024 {
-            return Err("剪貼簿文字超過 128 MB".into());
+            return Err(crate::tr!("剪貼簿文字超過 128 MB", "クリップボードのテキストが 128 MB を超えています", "Clipboard text exceeds 128 MB").into());
         }
         let data = GlobalLock(h);
         if data.is_null() {
-            return Err("無法取得剪貼簿文字".into());
+            return Err(crate::tr!("無法取得剪貼簿文字", "クリップボードのテキストを取得できません", "Couldn’t retrieve clipboard text").into());
         }
         let _locked = Locked(h);
         let words = std::slice::from_raw_parts(data.cast::<u16>(), len / 2);
@@ -70,7 +78,7 @@ fn unicode_text() -> Result<Option<String>, String> {
         }
         String::from_utf16(&words[..end])
             .map(Some)
-            .map_err(|_| "剪貼簿文字編碼無效".into())
+            .map_err(|_| crate::tr!("剪貼簿文字編碼無效", "クリップボードのテキストの文字コードが無効です", "Clipboard text has invalid encoding").into())
     }
 }
 
@@ -98,7 +106,11 @@ fn snapshot() -> Result<Payload, String> {
     }
     text?
         .map(Payload::Text)
-        .ok_or_else(|| "剪貼簿沒有可貼上的檔案、圖片或文字".into())
+        .ok_or_else(|| crate::tr!(
+            "剪貼簿沒有可貼上的檔案、圖片或文字",
+            "クリップボードに貼り付け可能なファイル、画像、テキストがありません",
+            "No files, images or text to paste from the clipboard"
+        ).into())
 }
 
 impl Browser {
@@ -106,7 +118,7 @@ impl Browser {
         if available(u32::from(CF_HDROP.0)) {
             match shell::get_files() {
                 Ok((paths, cut)) if !paths.is_empty() => self.transfer_files(paths, dest, cut),
-                Ok(_) => self.error("剪貼簿沒有檔案"),
+                Ok(_) => self.error(crate::tr!("剪貼簿沒有檔案", "クリップボードにファイルがありません", "No files on the clipboard")),
                 Err(e) => self.error(e),
             }
             return;

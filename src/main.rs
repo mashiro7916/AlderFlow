@@ -2,6 +2,7 @@
 mod archive;
 mod history;
 mod integration;
+mod language;
 mod media_compare;
 mod model;
 mod shell;

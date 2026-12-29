@@ -34,7 +34,11 @@ impl Browser {
                 .filter(|p| seen.insert(p.clone()) && p.is_file())
                 .collect::<Vec<_>>();
             if files.is_empty() {
-                return Err("沒有可查詢的現存檔案。Windows 不支援直接查詢資料夾。".to_owned());
+                return Err(crate::tr!(
+                    "沒有可查詢的現存檔案。Windows 不支援直接查詢資料夾。",
+                    "確認できるファイルがありません。Windows ではフォルダーを直接確認できません。",
+                    "No existing files to check. Windows can’t check folders directly."
+                ).to_owned());
             }
             locks::query(&files).map(|owners| (files, owners))
         });
@@ -86,8 +90,10 @@ impl Browser {
                 match result {
                     Ok(()) => {
                         let ended = panel.owners.remove(i);
-                        panel.notice = Some(format!(
+                        panel.notice = Some(crate::tf!(
                             "已送出結束 {} 的要求，可重新查詢占用狀態。",
+                            "{} の終了を要求しました。ファイルの使用状況を再確認できます。",
+                            "Requested termination of {}. You can check for file locks again.",
                             ended.name
                         ));
                     }

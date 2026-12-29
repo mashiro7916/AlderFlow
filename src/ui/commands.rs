@@ -121,7 +121,11 @@ impl Browser {
                 let mut index = 0;
                 if confirm {
                     if !self.timeline_ready || self.pending > 0 {
-                        self.info("正在讀取紀錄或處理檔案，請稍後再復原。");
+                        self.info(crate::tr!(
+                            "正在讀取紀錄或處理檔案，請稍後再復原。",
+                            "履歴の読み込みまたはファイルの処理が終わってから元に戻してください。",
+                            "Wait for history to load or file operations to finish before undoing."
+                        ));
                         cx.notify();
                         return;
                     }
@@ -130,7 +134,11 @@ impl Browser {
                         .iter()
                         .position(|r| r.counts.eligible > 0 && r.counts.issues == 0)
                     else {
-                        self.info("沒有可直接復原的操作。可從操作時間軸查看明細。");
+                        self.info(crate::tr!(
+                            "沒有可直接復原的操作。可從操作時間軸查看明細。",
+                            "元に戻せる操作はありません。詳しくは操作履歴をご覧ください。",
+                            "Nothing to undo. See the activity timeline for details."
+                        ));
                         cx.notify();
                         return;
                     };
@@ -178,10 +186,10 @@ impl Browser {
             Pin => {
                 if let Some(i) = self.pins.iter().position(|x| x == &path) {
                     self.pins.remove(i);
-                    self.info("已從收藏移除")
+                    self.info(crate::tr!("已從收藏移除", "お気に入りから削除しました", "Removed from Favorites"))
                 } else {
                     self.pins.push(path);
-                    self.info("已加入收藏")
+                    self.info(crate::tr!("已加入收藏", "お気に入りに追加しました", "Added to Favorites"))
                 }
             }
             Swap => {
@@ -245,14 +253,16 @@ impl Browser {
                     .collect::<Vec<_>>()
                     .join("\r\n");
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.info("已複製完整路徑")
+                self.info(crate::tr!("已複製完整路徑", "フルパスをコピーしました", "Full path copied"))
             }
             Copy | Cut => {
                 let paths = self.tab().paths();
                 match shell::put_files(&paths, c == Cut) {
-                    Ok(()) => self.info(format!(
+                    Ok(()) => self.info(crate::tf!(
                         "已{} {} 個項目，請在目的地貼上",
-                        if c == Cut { "剪下" } else { "複製" },
+                        "{1} 件を{0}しました。貼り付け先で貼り付けてください。",
+                        "{} {} items. Paste them at the destination.",
+                        if c == Cut { crate::tr!("剪下", "切り取り", "Cut") } else { crate::tr!("複製", "コピー", "Copied") },
                         paths.len()
                     )),
                     Err(e) => self.error(e),

@@ -167,8 +167,11 @@ impl Browser {
             let _ = this.update(cx, |this, cx| {
                 this.space.review.saving = false;
                 match result {
-                    Ok(p) => this.space.info(format!("比對原因已匯出至 {}", p.display())),
-                    Err(e) => this.space.error(format!("匯出失敗。{e}")),
+                    Ok(p) => this.space.info(crate::tf!(
+                        "比對原因已匯出至 {}",
+                        "比較の判定理由を {} にエクスポートしました",
+                        "Match reasons exported to {}", p.display())),
+                    Err(e) => this.space.error(crate::tf!("匯出失敗。{e}", "エクスポートに失敗しました。{e}", "Export failed. {e}")),
                 }
                 cx.notify()
             });

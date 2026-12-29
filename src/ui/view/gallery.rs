@@ -148,18 +148,22 @@ impl Browser {
         use LayoutMode::*;
         let t = self.panels[p].tab();
         let options = [
-            (Details, "詳細", "詳細資料   Ctrl+Shift+6"),
-            (Medium, "中", "中圖示   Ctrl+Shift+3"),
-            (Large, "大", "大圖示   Ctrl+Shift+2"),
-            (ExtraLarge, "特大", "特大圖示   Ctrl+Shift+1"),
+            (Details, ui_label!("詳細", "詳細", "List"), crate::tr!("詳細資料   Ctrl+Shift+6", "詳細   Ctrl+Shift+6", "Details   Ctrl+Shift+6")),
+            (Medium, ui_label!("中", "中", "M"), crate::tr!("中圖示   Ctrl+Shift+3", "中アイコン   Ctrl+Shift+3", "Medium icons   Ctrl+Shift+3")),
+            (Large, ui_label!("大", "大", "L"), crate::tr!("大圖示   Ctrl+Shift+2", "大アイコン   Ctrl+Shift+2", "Large icons   Ctrl+Shift+2")),
+            (ExtraLarge, ui_label!("特大", "特大", "XL"), crate::tr!(
+                "特大圖示   Ctrl+Shift+1",
+                "特大アイコン   Ctrl+Shift+1",
+                "Extra large icons   Ctrl+Shift+1"
+            )),
         ];
         line()
             .gap(px(2.))
             .flex_shrink_0()
-            .children(options.into_iter().map(|(layout, label, help)| {
+            .children(options.into_iter().map(|(layout, (id, label), help)| {
                 let active = layout == t.mode();
                 line()
-                    .id(format!("layout-{p}-{label}"))
+                    .id(format!("layout-{p}-{id}"))
                     .justify_center()
                     .rounded_md()
                     .h(px(26.))

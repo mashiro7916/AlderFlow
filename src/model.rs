@@ -71,7 +71,7 @@ pub(crate) fn local_date(ticks: u64) -> String {
 
 pub(crate) fn file_kind(path: &Path, dir: bool) -> String {
     if dir {
-        return "資料夾".into();
+        return crate::tr!("資料夾", "フォルダー", "Folder").into();
     }
     let ext = path
         .extension()
@@ -79,38 +79,38 @@ pub(crate) fn file_kind(path: &Path, dir: bool) -> String {
         .to_string_lossy()
         .to_ascii_lowercase();
     match ext.as_str() {
-        "" => "檔案",
-        "exe" => "應用程式",
-        "msi" => "Windows 安裝套件",
-        "dll" => "應用程式擴充元件",
-        "lnk" => "捷徑",
-        "url" => "網際網路捷徑",
-        "txt" => "文字文件",
-        "md" => "Markdown 文件",
-        "pdf" => "PDF 文件",
-        "doc" | "docx" | "docm" => "Word 文件",
-        "xls" | "xlsx" | "xlsm" => "Excel 工作表",
-        "ppt" | "pptx" | "pptm" => "PowerPoint 簡報",
-        "csv" => "CSV 檔案",
-        "jpg" | "jpeg" => "JPEG 圖片",
+        "" => crate::tr!("檔案", "ファイル", "File"),
+        "exe" => crate::tr!("應用程式", "アプリケーション", "Application"),
+        "msi" => crate::tr!("Windows 安裝套件", "Windows インストーラー", "Windows Installer package"),
+        "dll" => crate::tr!("應用程式擴充元件", "アプリケーション拡張", "Application extension"),
+        "lnk" => crate::tr!("捷徑", "ショートカット", "Shortcut"),
+        "url" => crate::tr!("網際網路捷徑", "インターネット ショートカット", "Internet shortcut"),
+        "txt" => crate::tr!("文字文件", "テキスト ドキュメント", "Text document"),
+        "md" => crate::tr!("Markdown 文件", "Markdown 文書", "Markdown document"),
+        "pdf" => crate::tr!("PDF 文件", "PDF 文書", "PDF document"),
+        "doc" | "docx" | "docm" => crate::tr!("Word 文件", "Word 文書", "Word document"),
+        "xls" | "xlsx" | "xlsm" => crate::tr!("Excel 工作表", "Excel ワークシート", "Excel worksheet"),
+        "ppt" | "pptx" | "pptm" => crate::tr!("PowerPoint 簡報", "PowerPoint プレゼンテーション", "PowerPoint presentation"),
+        "csv" => crate::tr!("CSV 檔案", "CSV ファイル", "CSV file"),
+        "jpg" | "jpeg" => crate::tr!("JPEG 圖片", "JPEG 画像", "JPEG image"),
         "png" | "webp" | "bmp" | "heic" | "gif" | "ico" | "avif" | "tif" | "tiff" | "svg" => {
-            return format!("{} 圖片", ext.to_ascii_uppercase());
+            return crate::tf!("{} 圖片", "{} 画像", "{} image", ext.to_ascii_uppercase());
         }
         "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "m4v" => {
-            return format!("{} 影片", ext.to_ascii_uppercase());
+            return crate::tf!("{} 影片", "{} ビデオ", "{} video", ext.to_ascii_uppercase());
         }
         "mp3" | "aac" | "flac" | "wav" | "ogg" | "m4a" | "wma" => {
-            return format!("{} 音訊", ext.to_ascii_uppercase());
+            return crate::tf!("{} 音訊", "{} オーディオ", "{} audio", ext.to_ascii_uppercase());
         }
         "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "bz2" => {
-            return format!("{} 壓縮檔", ext.to_ascii_uppercase());
+            return crate::tf!("{} 壓縮檔", "{} アーカイブ", "{} archive", ext.to_ascii_uppercase());
         }
-        "html" | "htm" => "HTML 文件",
-        "rs" => "Rust 原始碼",
-        "py" => "Python 指令碼",
-        "ps1" => "PowerShell 指令碼",
-        "bat" | "cmd" => "Windows 批次檔",
-        _ => return format!("{} 檔案", ext.to_uppercase()),
+        "html" | "htm" => crate::tr!("HTML 文件", "HTML 文書", "HTML document"),
+        "rs" => crate::tr!("Rust 原始碼", "Rust ソース", "Rust source"),
+        "py" => crate::tr!("Python 指令碼", "Python スクリプト", "Python script"),
+        "ps1" => crate::tr!("PowerShell 指令碼", "PowerShell スクリプト", "PowerShell script"),
+        "bat" | "cmd" => crate::tr!("Windows 批次檔", "Windows バッチ ファイル", "Windows batch file"),
+        _ => return crate::tf!("{} 檔案", "{} ファイル", "{} file", ext.to_uppercase()),
     }
     .into()
 }
@@ -134,7 +134,7 @@ pub fn scan(
         let children = match fs::read_dir(&current) {
             Ok(children) => children,
             Err(err) if current == dir => {
-                return Err(format!("無法開啟「{}」：{err}", dir.display()));
+                return Err(crate::tf!("無法開啟「{}」：{err}", "「{}」を開けません。{err}", "Could not open “{}”. {err}", dir.display()));
             }
             // A protected subtree should not hide results from accessible siblings.
             Err(_) => continue,
@@ -344,16 +344,16 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
 
 pub fn validate_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() || matches!(name, "." | "..") {
-        return Err("請輸入有效的名稱".into());
+        return Err(crate::tr!("請輸入有效的名稱", "有効な名前を入力してください。", "Enter a valid name.").into());
     }
     if name.encode_utf16().count() > 255 {
-        return Err("名稱不可超過 255 個 UTF-16 字元單位".into());
+        return Err(crate::tr!("名稱不可超過 255 個 UTF-16 字元單位", "名前は UTF-16 で 255 コード単位以内にしてください。", "Names cannot exceed 255 UTF-16 code units.").into());
     }
     if name.chars().any(|c| c < ' ' || r#"<>:"/\|?*"#.contains(c)) {
-        return Err("名稱不可包含控制字元或以下符號：< > : \" / \\ | ? *".into());
+        return Err(crate::tr!("名稱不可包含控制字元或以下符號：< > : \" / \\ | ? *", "制御文字および次の記号は使えません。< > : \" / \\ | ? *", "Control characters and the following symbols are not allowed: < > : \" / \\ | ? *").into());
     }
     if name.ends_with([' ', '.']) {
-        return Err("名稱不能以空格或句點結尾".into());
+        return Err(crate::tr!("名稱不能以空格或句點結尾", "名前の末尾に空白やピリオドは使えません。", "Names cannot end in a space or period.").into());
     }
     // Windows reserves device names even when followed by an extension.
     let stem = name
@@ -372,7 +372,7 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         device_number,
         Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
     ) {
-        return Err("這是 Windows 保留的裝置名稱".into());
+        return Err(crate::tr!("這是 Windows 保留的裝置名稱", "Windows の予約済みのデバイス名です。", "This device name is reserved by Windows.").into());
     }
     Ok(())
 }

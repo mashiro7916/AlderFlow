@@ -83,6 +83,8 @@ fn preference(
 
 impl Browser {
     fn appearance_preferences(&self, cx: &Cx) -> Div {
+        use crate::language::Language;
+
         let mut themes = line().w_full().px_2().py_1().gap_2();
         for (i, theme) in [Theme::System, Theme::Light, Theme::Dark].into_iter().enumerate() {
             let selected = self.theme == theme;
@@ -97,19 +99,43 @@ impl Browser {
             );
         }
         div()
-            .child(section("色彩模式"))
+            .child(section(crate::tr!("顯示語言", "表示言語", "Display language")))
+            .child(choices(
+                "settings-language", self.prefs.language,
+                [
+                    ("繁體中文", Language::ZhTw),
+                    ("日本語", Language::Ja),
+                    ("English", Language::En),
+                ],
+                3,
+                |prefs, language| {
+                    prefs.language = language;
+                    language.set_current();
+                },
+                cx,
+            ))
+            .child(divider())
+            .child(section(crate::tr!("色彩模式", "カラーモード", "Color mode")))
             .child(themes)
             .child(divider())
-            .child(section("檔案管理"))
+            .child(section(crate::tr!("檔案管理", "ファイル管理", "File management")))
             .child(preference(
-                "settings-thumbs", "顯示圖片與影片縮圖",
-                "關閉後，清單和圖示檢視會顯示檔案類型圖示。高速搜尋可單獨切換縮圖。",
+                "settings-thumbs", crate::tr!("顯示圖片與影片縮圖", "画像と動画のサムネイルを表示", "Show image and video thumbnails"),
+                crate::tr!(
+                    "關閉後，清單和圖示檢視會顯示檔案類型圖示。高速搜尋可單獨切換縮圖。",
+                    "オフにするとリストとアイコン表示にファイルの種類別のアイコンを使います。高速検索では個別に設定できます。",
+                    "When off, list and icon views show file type icons. Quick search has its own thumbnail setting."
+                ),
                 self.prefs.thumbnails,
                 |b, _, _| b.prefs.thumbnails = !b.prefs.thumbnails, cx,
             ))
             .child(preference(
-                "settings-disk", "顯示磁碟可用空間",
-                "檔案欄寬度足夠時，在底部顯示用量條與剩餘容量。",
+                "settings-disk", crate::tr!("顯示磁碟可用空間", "ドライブの空き容量を表示", "Show free disk space"),
+                crate::tr!(
+                    "檔案欄寬度足夠時，在底部顯示用量條與剩餘容量。",
+                    "ファイルペインの幅が十分な場合、下部に使用量バーと空き容量を表示します。",
+                    "Show a usage bar and free space at the bottom of the file pane when it’s wide enough."
+                ),
                 self.prefs.disk_space,
                 |b, _, _| b.prefs.disk_space = !b.prefs.disk_space, cx,
             ))
@@ -123,14 +149,14 @@ impl Browser {
             .gap_2()
             .py_1()
             .child(
-                choice("settings-folder", 0, "目前位置", matches!(folder, Current))
+                choice("settings-folder", 0, crate::tr!("目前位置", "現在の場所", "Current location"), matches!(folder, Current))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.prefs.new_tab = Current;
                         this.save_preferences(cx);
                     })),
             )
             .child(
-                choice("settings-folder", 1, "指定資料夾…", matches!(folder, Custom(_)))
+                choice("settings-folder", 1, crate::tr!("指定資料夾…", "フォルダーを選択…", "Choose folder…"), matches!(folder, Custom(_)))
                     .on_click(cx.listener(|this, _, _, cx| this.pick_new_tab_folder(cx))),
             );
         let mut options = div().w_full().px_2().child(buttons);
@@ -146,61 +172,101 @@ impl Browser {
                     .tooltip(tip(path.clone()))
                     .child(icon("\u{e8b7}", GOLD, 16.))
                     .child(minor(path).flex_1().min_w_0().text_color(rgb(INK)))
-                    .child(minor("變更…").text_color(rgb(TEAL)).flex_shrink_0())
+                    .child(minor(crate::tr!("變更…", "変更…", "Change…")).text_color(rgb(TEAL)).flex_shrink_0())
                     .on_click(cx.listener(|this, _, _, cx| this.pick_new_tab_folder(cx))),
             );
         }
         div()
-            .child(section("啟動時"))
+            .child(section(crate::tr!("啟動時", "起動時", "On startup")))
             .child(preference(
-                "settings-restore", "還原上次開啟的分頁",
-                "關閉後，下次啟動會從主目錄和下載資料夾開始。現有分頁會保留到關閉視窗。",
+                "settings-restore", crate::tr!("還原上次開啟的分頁", "前回のタブを復元", "Restore previous tabs"),
+                crate::tr!(
+                    "關閉後，下次啟動會從主目錄和下載資料夾開始。現有分頁會保留到關閉視窗。",
+                    "オフにすると次回はホームとダウンロードを開きます。現在のタブはウィンドウを閉じるまで残ります。",
+                    "When off, the next session opens Home and Downloads. Current tabs stay open until you close the window."
+                ),
                 self.prefs.restore_tabs,
                 |b, _, _| b.prefs.restore_tabs = !b.prefs.restore_tabs, cx,
             ))
             .child(divider())
-            .child(section("新分頁的預設位置"))
-            .child(hint("按「＋」或 Ctrl + T 時開啟以下位置。從其他程式或資料夾開啟時，會使用指定的路徑。"))
+            .child(section(crate::tr!("新分頁的預設位置", "新しいタブの既定の場所", "Default location for new tabs")))
+            .child(hint(crate::tr!(
+                "按「＋」或 Ctrl + T 時開啟以下位置。從其他程式或資料夾開啟時，會使用指定的路徑。",
+                "「＋」または Ctrl + T で次の場所を開きます。他のアプリやフォルダーから開く場合は、指定されたパスを使います。",
+                "Open this location with + or Ctrl + T. Other apps and folders open the path they specify."
+            )))
             .child(options)
-            .child(hint("如果指定的資料夾無法使用，會改開目前位置。"))
+            .child(hint(crate::tr!(
+                "如果指定的資料夾無法使用，會改開目前位置。",
+                "指定したフォルダーが使えない場合は、現在の場所を開きます。",
+                "If the folder is unavailable, the new tab opens at the current location."
+            )))
     }
 
     fn browsing_preferences(&self, cx: &Cx) -> Div {
         use NewTabView::{Auto, Fixed, Inherit};
         div()
-            .child(section("新分頁的檢視方式"))
-            .child(hint("沿用目前分頁的檢視方式，或讓每個新分頁使用指定的版面。"))
+            .child(section(crate::tr!("新分頁的檢視方式", "新しいタブの表示", "New tab view")))
+            .child(hint(crate::tr!(
+                "沿用目前分頁的檢視方式，或讓每個新分頁使用指定的版面。",
+                "現在のタブの表示を引き継ぐか、新しいタブのレイアウトを指定します。",
+                "Use the current tab’s view or choose a layout for all new tabs."
+            )))
             .child(choices(
                 "settings-view", self.prefs.tab_view,
                 [
-                    ("沿用目前檢視", Inherit), ("自動", Auto), ("詳細資料", Fixed(LayoutMode::Details)),
-                    ("中圖示", Fixed(LayoutMode::Medium)), ("大圖示", Fixed(LayoutMode::Large)),
-                    ("特大圖示", Fixed(LayoutMode::ExtraLarge)),
+                    (crate::tr!("沿用目前檢視", "現在の表示を継承", "Use current view"), Inherit), (crate::tr!("自動", "自動", "Auto"), Auto), (crate::tr!(
+                        "詳細資料",
+                        "詳細",
+                        "Details"
+                    ), Fixed(LayoutMode::Details)),
+                    (crate::tr!("中圖示", "中アイコン", "Medium icons"), Fixed(LayoutMode::Medium)), (crate::tr!(
+                        "大圖示",
+                        "大アイコン",
+                        "Large icons"
+                    ), Fixed(LayoutMode::Large)),
+                    (crate::tr!("特大圖示", "特大アイコン", "Extra large icons"), Fixed(LayoutMode::ExtraLarge)),
                 ],
                 3, |p, mode| p.tab_view = mode, cx,
             ))
-            .child(section("新分頁的排序方式"))
+            .child(section(crate::tr!("新分頁的排序方式", "新しいタブの並べ替え", "Sort new tabs by")))
             .child(choices(
                 "settings-sort", self.prefs.tab_sort,
                 [
-                    ("名稱", NewTabSort::Name), ("最新修改", NewTabSort::Recent),
-                    ("由大到小", NewTabSort::Largest), ("類型", NewTabSort::Type),
+                    (crate::tr!("名稱", "名前", "Name"), NewTabSort::Name), (crate::tr!(
+                        "最新修改",
+                        "更新日時順",
+                        "Recently modified"
+                    ), NewTabSort::Recent),
+                    (crate::tr!("由大到小", "サイズの大きい順", "Largest first"), NewTabSort::Largest), (crate::tr!(
+                        "類型",
+                        "種類",
+                        "Type"
+                    ), NewTabSort::Type),
                 ],
                 4, |p, sort| p.tab_sort = sort, cx,
             ))
             .child(divider())
-            .child(section("瀏覽行為"))
+            .child(section(crate::tr!("瀏覽行為", "閲覧設定", "Browsing")))
             .child(preference(
-                "settings-hidden", "顯示隱藏項目",
-                "在檔案清單顯示隱藏的檔案與資料夾。也可按 Ctrl + H 切換。",
+                "settings-hidden", crate::tr!("顯示隱藏項目", "隠しファイルを表示", "Show hidden items"),
+                crate::tr!(
+                    "在檔案清單顯示隱藏的檔案與資料夾。也可按 Ctrl + H 切換。",
+                    "一覧に隠しファイルと隠しフォルダーを表示します。Ctrl + H でも切り替えられます。",
+                    "Show hidden files and folders in the list. You can also press Ctrl + H to toggle this."
+                ),
                 self.hidden, |b, w, cx| b.act(Cmd::Hidden, w, cx), cx,
             ))
     }
 
     fn portable_preferences(&self, cx: &Cx) -> Div {
         let mut body = div()
-            .child(section("攜帶版資料"))
-            .child(hint("設定與索引儲存在程式旁的 Data 資料夾。攜帶版不會變更 Windows 的預設開啟方式、右鍵選單或登入啟動設定。"));
+            .child(section(crate::tr!("攜帶版資料", "ポータブル版データ", "Portable data")))
+            .child(hint(crate::tr!(
+                "設定與索引儲存在程式旁的 Data 資料夾。攜帶版不會變更 Windows 的預設開啟方式、右鍵選單或登入啟動設定。",
+                "設定とインデックスは実行ファイルと同じ場所の Data フォルダーに保存されます。ポータブル版では Windows の既定のアプリ、右クリックメニュー、スタートアップ設定を変更しません。",
+                "Settings and indexes are stored in the Data folder next to the app. The portable edition leaves Windows defaults, context menus and startup settings unchanged."
+            )));
         if let Some(folder) = crate::storage::data_dir() {
             let path = folder.to_string_lossy().into_owned();
             body = body.child(
@@ -210,7 +276,7 @@ impl Browser {
                     .tooltip(tip(path.clone()))
                     .child(icon("\u{e8b7}", GOLD, 16.))
                     .child(minor(path).min_w_0().flex_1())
-                    .child(modal_action("portable-open", None).child("開啟資料夾")
+                    .child(modal_action("portable-open", None).child(crate::tr!("開啟資料夾", "フォルダーを開く", "Open folder"))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.dismiss(w, cx);
                             this.show_files(w, cx);
@@ -242,15 +308,15 @@ impl Browser {
             .bg(rgb(SOFT))
             .p_2();
         for (target, glyph, label) in [
-            (Appearance, "\u{e790}", "外觀"),
-            (Tabs, "\u{e8f1}", "分頁與啟動"),
-            (Browsing, "\u{e8b7}", "檔案瀏覽"),
+            (Appearance, "\u{e790}", crate::tr!("外觀", "外観", "Appearance")),
+            (Tabs, "\u{e8f1}", crate::tr!("分頁與啟動", "タブと起動", "Tabs & startup")),
+            (Browsing, "\u{e8b7}", crate::tr!("檔案瀏覽", "ファイルの表示", "Browsing")),
             if portable {
-                (Windows, "\u{e88e}", "攜帶版資料")
+                (Windows, "\u{e88e}", crate::tr!("攜帶版資料", "ポータブル版データ", "Portable data"))
             } else {
-                (Windows, "\u{e782}", "Windows 整合")
+                (Windows, "\u{e782}", crate::tr!("Windows 整合", "Windows 連携", "Windows"))
             },
-            (Version, "\u{e895}", "版本"),
+            (Version, "\u{e895}", crate::tr!("版本", "バージョン", "Version")),
         ] {
             let selected = page == target;
             let color = if selected { TEAL } else { SECONDARY };
@@ -287,37 +353,45 @@ impl Browser {
             };
             let footer = if page == Version && self.settings.update.downloading() {
                 modal_footer()
-                    .child(minor("離開這一頁會取消下載").flex_1().min_w_0())
+                    .child(minor(crate::tr!(
+                        "離開這一頁會取消下載",
+                        "このページを離れるとダウンロードを中止します",
+                        "Leaving this page cancels the download"
+                    )).flex_1().min_w_0())
                     .child(modal_action("update-cancel", None)
-                        .child("取消下載")
+                        .child(crate::tr!("取消下載", "ダウンロードを中止", "Cancel download"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.settings.update.cancel();
                             cx.notify();
                         })))
             } else if pending {
                 modal_footer()
-                    .child(minor("Windows 整合尚未套用").min_w_0().flex_1())
+                    .child(minor(crate::tr!("Windows 整合尚未套用", "Windows 連携は未適用です", "Windows changes pending")).min_w_0().flex_1())
                     .child(modal_action("settings-discard", None)
-                        .child("捨棄整合變更")
+                        .child(crate::tr!("捨棄整合變更", "変更を破棄", "Discard changes"))
                         .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
                     .child(modal_action("settings-review", Some(TEAL))
-                        .child("回到 Windows 整合")
+                        .child(crate::tr!("回到 Windows 整合", "Windows 連携に戻る", "Back to Windows"))
                         .on_click(cx.listener(|this, _, _, cx| this.settings_page(Windows, cx))))
             } else if page == Version {
                 modal_footer()
-                    .child(minor("更新來源　GitHub · mashiro7916/AlderFlow").flex_1().min_w_0())
+                    .child(minor(crate::tr!(
+                        "更新來源　GitHub · mashiro7916/AlderFlow",
+                        "更新元　GitHub · mashiro7916/AlderFlow",
+                        "Updates from GitHub · mashiro7916/AlderFlow"
+                    )).flex_1().min_w_0())
                     .child(modal_action("version-close", None)
-                        .child("關閉")
+                        .child(crate::tr!("關閉", "閉じる", "Close"))
                         .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
             } else {
                 modal_footer()
                     .child(minor(if self.settings.notice.is_empty() {
-                        "一般設定會自動儲存"
+                        crate::tr!("一般設定會自動儲存", "一般設定は自動保存されます", "General settings save automatically")
                     } else {
                         ""
                     }).min_w_0().flex_1())
                     .child(modal_action("settings-done", Some(TEAL))
-                        .child("完成")
+                        .child(crate::tr!("完成", "完了", "Done"))
                         .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
             };
             div()
@@ -341,9 +415,13 @@ impl Browser {
             .text_size(px(13.))
             .text_color(rgb(INK))
             .child(
-                modal_header("\u{e713}", "設定", TEAL)
+                modal_header("\u{e713}", crate::tr!("設定", "設定", "Settings"), TEAL)
                     .child(minor(if windows {
-                        "Windows 整合需按「套用」才會生效"
+                        crate::tr!(
+                            "Windows 整合需按「套用」才會生效",
+                            "Windows 連携の変更は「適用」で有効になります",
+                            "Click Apply to save Windows integration changes"
+                        )
                     } else {
                         ""
                     }).flex_1().min_w_0())

@@ -29,9 +29,9 @@ fn field(panel: &BatchPanel, i: usize, title: &'static str, win: &Window, cx: &C
             .child(input.clone()),
     )
 }
-fn toggle(text: &'static str, checked: bool, dates: bool, cx: &Cx) -> Stateful<Div> {
+fn toggle((id, text): UiLabel, checked: bool, dates: bool, cx: &Cx) -> Stateful<Div> {
     line()
-        .id(text)
+        .id(id)
         .w_full()
         .gap_2()
         .h(px(32.))
@@ -68,8 +68,8 @@ impl Browser {
         let bounds = win.viewport_size();
         let width = (bounds.width - px(40.)).min(px(1040.));
         let height = (bounds.height - px(40.)).min(px(648.));
-        let titlebar = modal_header("\u{e8ac}", "批次重新命名", TEAL)
-            .child(minor(format!("{} 個項目", panel.items.len())))
+        let titlebar = modal_header("\u{e8ac}", crate::tr!("批次重新命名", "名前の一括変更", "Batch rename"), TEAL)
+            .child(minor(item_count(panel.items.len())))
             .child(div().flex_1())
             .child(
                 line()
@@ -77,7 +77,7 @@ impl Browser {
                     .cursor_pointer()
                     .justify_center()
                     .size(px(32.))
-                    .tooltip(tip("關閉　Esc"))
+                    .tooltip(tip(crate::tr!("關閉　Esc", "閉じる　Esc", "Close   Esc")))
                     .rounded_md()
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(icon("\u{e711}", MUTED, 14.))
@@ -86,8 +86,8 @@ impl Browser {
         let digits = line()
             .gap_2()
             .mt(px(3.))
-            .child(field(panel, 4, "起始號碼", win, cx))
-            .child(field(panel, 5, "位數", win, cx));
+            .child(field(panel, 4, crate::tr!("起始號碼", "開始番号", "Start at"), win, cx))
+            .child(field(panel, 5, crate::tr!("位數", "桁数", "Digits"), win, cx));
         let spacer = || div().h(px(12.));
         let rules = div()
             .id("batch-rules")
@@ -104,21 +104,21 @@ impl Browser {
                     .mb_3()
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("命名規則"),
+                    .child(crate::tr!("命名規則", "命名規則", "Naming rules")),
             )
-            .child(field(panel, 0, "尋找文字", win, cx))
+            .child(field(panel, 0, crate::tr!("尋找文字", "検索する文字列", "Find text"), win, cx))
             .child(spacer())
-            .child(field(panel, 1, "取代為", win, cx))
+            .child(field(panel, 1, crate::tr!("取代為", "置換後の文字列", "Replace with"), win, cx))
             .child(spacer())
             .child(
                 line()
                     .gap_2()
-                    .child(field(panel, 2, "開頭加上", win, cx))
-                    .child(field(panel, 3, "結尾加上", win, cx)),
+                    .child(field(panel, 2, crate::tr!("開頭加上", "先頭に追加", "Prefix"), win, cx))
+                    .child(field(panel, 3, crate::tr!("結尾加上", "末尾に追加", "Suffix"), win, cx)),
             )
             .child(div().mt_3().mb_2().h(px(1.)).bg(rgb(BORDER)))
-            .child(toggle("加上修改日期", panel.dated, true, cx))
-            .child(toggle("加上流水號", panel.numbered, false, cx))
+            .child(toggle(ui_label!("加上修改日期", "更新日を追加", "Add date modified"), panel.dated, true, cx))
+            .child(toggle(ui_label!("加上流水號", "連番を追加", "Add sequence numbers"), panel.numbered, false, cx))
             .when(panel.numbered, |d| d.child(digits))
             .child(
                 div()
@@ -126,7 +126,11 @@ impl Browser {
                     .text_color(rgb(MUTED))
                     .text_size(px(12.))
                     .line_height(px(19.))
-                    .child("保留副檔名，依目前排列順序編號。"),
+                    .child(crate::tr!(
+                        "保留副檔名，依目前排列順序編號。",
+                        "拡張子は維持し、現在の並び順で番号を付けます。",
+                        "Extensions are kept. Numbers follow the current sort order."
+                    )),
             );
         let columns = line()
             .px_3()
@@ -136,9 +140,9 @@ impl Browser {
             .bg(rgb(SUBTLE))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(div().flex_1().child(minor("原始名稱").font_weight(FontWeight::SEMIBOLD)))
+            .child(div().flex_1().child(minor(crate::tr!("原始名稱", "元の名前", "Original name")).font_weight(FontWeight::SEMIBOLD)))
             .child(div().w(px(30.)))
-            .child(div().flex_1().child(minor("新名稱預覽").font_weight(FontWeight::SEMIBOLD)));
+            .child(div().flex_1().child(minor(crate::tr!("新名稱預覽", "新しい名前のプレビュー", "New name preview")).font_weight(FontWeight::SEMIBOLD)));
         let list = uniform_list(
             "batch-preview",
             panel.items.len(),
@@ -246,15 +250,21 @@ impl Browser {
         let (status, tone) = if let Some(problem) = &panel.problem {
             (problem.clone(), RED)
         } else if panel.waiting {
-            ("正在更新預覽…".to_owned(), MUTED)
+            (crate::tr!("正在更新預覽…", "プレビューを更新中…", "Updating preview…").to_owned(), MUTED)
         } else if panel.errors > 0 {
-            (format!("檢視 {} 個衝突或無效的名稱", panel.errors), RED)
+            (crate::tf!("檢視 {} 個衝突或無效的名稱", "重複または無効な名前を確認（{} 件）", "Review conflicting or invalid names ({})", panel.errors), RED)
         } else if panel.affected == 0 {
-            ("變更命名規則後，右側會顯示新名稱。".to_owned(), MUTED)
+            (crate::tr!(
+                "變更命名規則後，右側會顯示新名稱。",
+                "命名規則を変更すると、右側に新しい名前が表示されます。",
+                "Change the rules to preview new names on the right."
+            ).to_owned(), MUTED)
         } else {
             (
-                format!(
+                crate::tf!(
                     "將重新命名 {} 項，保留原名 {} 項",
+                    "{} 件の名前を変更し、{} 件は元の名前を維持します",
+                    "Rename {} · Keep {} unchanged",
                     panel.affected,
                     panel.items.len() - panel.affected
                 ),
@@ -286,7 +296,7 @@ impl Browser {
             )
             .child(
                 modal_action("batch-cancel", None)
-                    .child("取消")
+                    .child(crate::tr!("取消", "キャンセル", "Cancel"))
                     .on_click(cx.listener(|this, _, w, cx| this.finish_batch(w, cx))),
             )
             .child(
@@ -299,7 +309,7 @@ impl Browser {
                     .bg(rgb(if can_apply { TEAL } else { BORDER }))
                     .text_color(rgb(if can_apply { PAPER } else { MUTED }))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("套用新名稱")
+                    .child(crate::tr!("套用新名稱", "新しい名前を適用", "Apply names"))
                     .when(can_apply, |d| {
                         d.cursor_pointer()
                             .hover(|d| d.opacity(0.88))

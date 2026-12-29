@@ -11,7 +11,7 @@ impl Browser {
         let p = e.path.clone();
         let file = p.clone();
         if e.dir {
-            self.detail = Some(Preview::Info("資料夾".into()));
+            self.detail = Some(Preview::Info(crate::tr!("資料夾", "フォルダー", "Folder").into()));
             return;
         }
         if let Some(index) = self
@@ -70,21 +70,29 @@ impl Browser {
                     | "srt"
                     | ""
             ) {
-                return Preview::Info("此格式請使用預設應用程式開啟".into());
+                return Preview::Info(crate::tr!(
+                    "此格式請使用預設應用程式開啟",
+                    "この形式は既定のアプリで開いてください",
+                    "Open this file type with the default app"
+                ).into());
             }
             let mut b = vec![];
             if let Err(err) = fs::File::open(file).and_then(|f| f.take(65536).read_to_end(&mut b)) {
                 return Preview::Info(err.to_string());
             }
             if b.contains(&0) {
-                return Preview::Info("無法以純文字預覽此檔案".into());
+                return Preview::Info(crate::tr!(
+                    "無法以純文字預覽此檔案",
+                    "このファイルをテキストとしてプレビューできません",
+                    "Can’t preview this file as plain text"
+                ).into());
             }
             let mut s = String::from_utf8_lossy(&b).into_owned();
             if s.is_empty() {
-                s.push_str("（空白檔案）")
+                s.push_str(crate::tr!("（空白檔案）", "（空のファイル）", "(Empty file)"))
             }
             if b.len() == 65536 {
-                s.push_str("\n… 僅顯示前 64 KB")
+                s.push_str(crate::tr!("\n… 僅顯示前 64 KB", "\n… 最初の 64 KB のみ表示", "\n… Showing only the first 64 KB"))
             }
             Preview::Text(s)
         });

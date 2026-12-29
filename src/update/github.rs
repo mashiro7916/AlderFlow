@@ -21,7 +21,59 @@ use windows::{
 const RELEASES: &str = "https://api.github.com/repositories/1493827030/releases";
 const ASSET: &str = "AlderFlow-Update-x64.exe";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
-const CANCELLED: &str = "已取消下載。";
+/// GitHub Releases contain one human-readable Markdown section per language.
+/// Keep the translations together so a language change needs no new request.
+#[derive(Clone)]
+pub(crate) struct ReleaseNotes {
+    sections: [String; 3],
+}
+
+impl ReleaseNotes {
+    fn parse(body: &str) -> Self {
+        let mut sections: [String; 3] = Default::default();
+        let mut current = None;
+        let mut found = false;
+        for line in body.lines() {
+            let header = match line.trim_end() {
+                "## 繁體中文" => Some(0usize),
+                "## 日本語" => Some(1),
+                "## English" => Some(2),
+                _ => None,
+            };
+            if header.is_some() {
+                current = header;
+                found = true;
+            } else if let Some(index) = current {
+                sections[index].push_str(line);
+                sections[index].push('\n');
+            }
+        }
+        if !found {
+            // Older releases contain a single unstructured body.
+            sections[0] = body.to_owned();
+        }
+        for section in &mut sections {
+            let text = section.trim();
+            let mut chars = text.chars();
+            let mut limited: String = chars.by_ref().take(4000).collect();
+            if chars.next().is_some() {
+                limited.push('…');
+            }
+            *section = limited;
+        }
+        Self { sections }
+    }
+
+    pub(crate) fn text(&self, lang: crate::language::Language) -> &str {
+        let [zh, ja, en] = &self.sections;
+        let selected = lang.pick(zh, ja, en);
+        if !selected.is_empty() {
+            return selected;
+        }
+        self.sections.iter().find(|s| !s.is_empty()).map(String::as_str).unwrap_or("")
+    }
+}
+
 
 pub(crate) enum Check {
     NoRelease,
@@ -33,7 +85,8 @@ pub(crate) enum Check {
 pub(crate) struct Release {
     asset_id: u64,
     pub(crate) version: String,
-    pub(crate) notes: String,
+    pub(crate) notes: ReleaseNotes,
+    pub(crate) is_downgrade: bool,
     pub(crate) size: u64,
     pub(crate) digest: String,
 }
@@ -82,8 +135,8 @@ impl Channel {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Stable => "穩定版",
-            Self::Develop => "開發版",
+            Self::Stable => crate::tr!("穩定版", "安定版", "Stable"),
+            Self::Develop => crate::tr!("開發版", "開発版", "Development"),
         }
     }
 
@@ -114,7 +167,7 @@ fn metadata<T: serde::de::DeserializeOwned>(
     suffix: &str, deadline: Instant,
 ) -> Result<Option<T>, String> {
     if Instant::now() >= deadline {
-        return Err("查詢版本逾時，請稍後再試。".into());
+        return Err(crate::tr!("查詢版本逾時，請稍後再試。", "更新の確認がタイムアウトしました。後でもう一度お試しください。", "The update check timed out. Try again later.").into());
     }
     let url = Url::parse(&format!("{RELEASES}{suffix}")).expect("fixed GitHub API URL");
     let response = Response::get(&url, true)?;
@@ -128,7 +181,7 @@ fn metadata<T: serde::de::DeserializeOwned>(
         Ok(())
     })?;
     serde_json::from_slice(&json).map(Some)
-        .map_err(|_| "無法讀取 GitHub 的版本資訊，請稍後再試。".into())
+        .map_err(|_| crate::tr!("無法讀取 GitHub 的版本資訊，請稍後再試。", "GitHub のリリース情報を読み取れません。後でもう一度お試しください。", "Could not read the GitHub release details. Try again later.").into())
 }
 
 fn latest_release(channel: Channel, deadline: Instant) -> Result<Option<(Version, Metadata)>, String> {
@@ -136,7 +189,7 @@ fn latest_release(channel: Channel, deadline: Instant) -> Result<Option<(Version
         let Some(release) = metadata::<Metadata>("/latest", deadline)? else {
             return Ok(None);
         };
-        let version = channel.version(&release).ok_or("GitHub 回傳的穩定版標籤或發行狀態不正確。")?;
+        let version = channel.version(&release).ok_or(crate::tr!("GitHub 回傳的穩定版標籤或發行狀態不正確。", "GitHub の安定版タグまたは公開状態が正しくありません。", "The GitHub stable release tag or status is invalid."))?;
         return Ok(Some((version, release)));
     }
 
@@ -159,38 +212,37 @@ fn latest_release(channel: Channel, deadline: Instant) -> Result<Option<(Version
     Ok(None)
 }
 
-pub(crate) fn check(channel: Channel) -> Result<Check, String> {
+pub(crate) fn check(channel: Channel, newer_versions_only: bool) -> Result<Check, String> {
     let deadline = Instant::now() + Duration::from_secs(45);
     let Some((version, latest)) = latest_release(channel, deadline)? else {
         return Ok(Check::NoRelease);
     };
-    let current = Version::parse(VERSION).map_err(|_| "無法辨識目前版本。")?;
-    // An explicit channel switch can intentionally return to an older stable
-    // build. Within a channel, never offer the same version or a downgrade.
-    if channel == Channel::installed() && !version.cmp_precedence(&current).is_gt() {
+    let current = Version::parse(VERSION).map_err(|_| crate::tr!("無法辨識目前版本。", "現在のバージョンを判別できません。", "Could not identify the current version."))?;
+    // Only a deliberate channel switch can opt into an older release.
+    // SemVer ranks X.Y.Z-dev.N below X.Y.Z, regardless of the build number.
+    let order = version.cmp_precedence(&current);
+    let allow_downgrade = !newer_versions_only && channel != Channel::installed();
+    if order.is_eq() || (order.is_lt() && !allow_downgrade) {
         return Ok(Check::Current);
     }
 
     let asset = latest.assets.into_iter()
         .find(|a| a.id != 0 && a.name == ASSET && a.state == "uploaded")
-        .ok_or_else(|| format!("v{version} 尚未提供 Windows x64 更新檔，請稍後再試。"))?;
+        .ok_or_else(|| crate::tf!("v{version} 尚未提供 Windows x64 更新檔，請稍後再試。", "v{version} の Windows x64 更新ファイルはまだ公開されていません。", "The Windows x64 update for v{version} is not available yet."))?;
     if !(1..=MAX_BYTES).contains(&asset.size) {
-        return Err("更新檔大小不符合限制，已停止更新。".into());
+        return Err(crate::tr!("更新檔大小不符合限制，已停止更新。", "更新ファイルのサイズが許容範囲外のため、更新を中止しました。", "The update file size is out of range. Update stopped.").into());
     }
     let digest = asset.digest.as_deref()
         .and_then(|s| s.strip_prefix("sha256:"))
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("GitHub 未提供有效的 SHA-256 校驗值，已停止更新。")?
+        .ok_or(crate::tr!("GitHub 未提供有效的 SHA-256 校驗值，已停止更新。", "GitHub から有効な SHA-256 を取得できないため、更新を中止しました。", "GitHub did not provide a valid SHA-256 checksum. Update stopped."))?
         .to_ascii_lowercase();
 
-    let body = latest.body.unwrap_or_default();
-    let mut notes: String = body.trim().chars().take(4000).collect();
-    if notes.len() < body.trim().len() {
-        notes.push('…');
-    }
+    let notes = ReleaseNotes::parse(latest.body.as_deref().unwrap_or_default());
     Ok(Check::Available(Release {
         asset_id: asset.id,
         version: version.to_string(),
+        is_downgrade: order.is_lt(),
         notes,
         size: asset.size,
         digest,
@@ -203,16 +255,16 @@ pub(crate) fn download(
     progress: impl Fn(u64) -> bool,
 ) -> Result<(), String> {
     if !(1..=MAX_BYTES).contains(&release.size) {
-        return Err("更新檔大小不符合限制。".into());
+        return Err(crate::tr!("更新檔大小不符合限制。", "更新ファイルのサイズが許容範囲外です。", "The update file size is out of range.").into());
     }
     let deadline = Instant::now() + Duration::from_secs(15 * 60);
     // Request the exact asset selected above; only the GitHub CDN may receive a redirect.
     let mut url = Url::parse(&format!("{RELEASES}/assets/{}", release.asset_id))
-        .map_err(|_| "無法建立更新檔網址。")?;
+        .map_err(|_| crate::tr!("無法建立更新檔網址。", "更新ファイルの URL を作成できません。", "Could not build the update URL."))?;
     let mut redirects = 0;
     let response = loop {
         if !progress(0) {
-            return Err(CANCELLED.into());
+            return Err(crate::tr!("已取消下載。", "ダウンロードをキャンセルしました。", "Download cancelled.").into());
         }
         let response = Response::get(&url, false)?;
         if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
@@ -220,31 +272,31 @@ pub(crate) fn download(
             break response;
         }
         if redirects >= 3 {
-            return Err("GitHub 更新檔轉址次數過多。".into());
+            return Err(crate::tr!("GitHub 更新檔轉址次數過多。", "GitHub のリダイレクト回数が上限を超えました。", "Too many GitHub download redirects.").into());
         }
         url = response.asset_location()?;
         redirects += 1;
     };
 
     out.set_len(0).and_then(|_| out.rewind())
-        .map_err(|e| format!("無法準備更新暫存檔：{e}"))?;
+        .map_err(|e| crate::tf!("無法準備更新暫存檔：{e}", "更新用の一時ファイルを準備できません。{e}", "Could not prepare the temporary update file. {e}"))?;
     let mut hasher = Sha256::new();
     let received = response.read(release.size, deadline, |chunk, total| {
-        out.write_all(chunk).map_err(|e| format!("無法儲存更新檔：{e}"))?;
+        out.write_all(chunk).map_err(|e| crate::tf!("無法儲存更新檔：{e}", "更新ファイルを保存できません。{e}", "Could not save the update. {e}"))?;
         hasher.update(chunk);
         if !progress(total) {
-            return Err(CANCELLED.into());
+            return Err(crate::tr!("已取消下載。", "ダウンロードをキャンセルしました。", "Download cancelled.").into());
         }
         Ok(())
     })?;
     if received != release.size {
-        return Err("更新檔下載不完整，請重新下載。".into());
+        return Err(crate::tr!("更新檔下載不完整，請重新下載。", "ダウンロードが完了していません。もう一度お試しください。", "The download is incomplete. Please try again.").into());
     }
     let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if digest != release.digest {
-        return Err("更新檔的 SHA-256 與 GitHub 發布的校驗值不符，已停止更新。".into());
+        return Err(crate::tr!("更新檔的 SHA-256 與 GitHub 發布的校驗值不符，已停止更新。", "GitHub の SHA-256 と一致しないため、更新を中止しました。", "The update does not match GitHub’s SHA-256 checksum. Update stopped.").into());
     }
-    out.sync_all().map_err(|e| format!("無法寫入更新檔：{e}"))
+    out.sync_all().map_err(|e| crate::tf!("無法寫入更新檔：{e}", "更新ファイルを書き込めません。{e}", "Could not write the update file. {e}"))
 }
 
 struct InternetHandle(*mut c_void);
@@ -252,7 +304,7 @@ struct InternetHandle(*mut c_void);
 impl InternetHandle {
     fn new(raw: *mut c_void) -> Result<Self, String> {
         if raw.is_null() {
-            Err(format!("無法建立 GitHub 連線：{}", std::io::Error::last_os_error()))
+            Err(crate::tf!("無法建立 GitHub 連線：{}", "GitHub に接続できません。{}", "Could not connect to GitHub. {}", std::io::Error::last_os_error()))
         } else {
             Ok(Self(raw))
         }
@@ -274,12 +326,12 @@ struct Response {
 }
 
 fn network_error(e: windows::core::Error) -> String {
-    format!("無法連線至 GitHub，請檢查網路後重試。{e}")
+    crate::tf!("無法連線至 GitHub，請檢查網路後重試。{e}", "GitHub に接続できません。ネットワーク接続をご確認ください。{e}", "Could not reach GitHub. Check your connection and try again. {e}")
 }
 
 impl Response {
     fn get(url: &Url, api: bool) -> Result<Self, String> {
-        let host = HSTRING::from(url.host_str().ok_or("更新網址缺少主機名稱。")?);
+        let host = HSTRING::from(url.host_str().ok_or(crate::tr!("更新網址缺少主機名稱。", "更新 URL にホスト名がありません。", "The update URL is missing a host name."))?);
         let path = HSTRING::from(&url[Position::BeforePath..Position::AfterQuery]);
         let extras = if api {
             "Accept: application/vnd.github+json\r\nCache-Control: no-cache\r\n"
@@ -320,8 +372,8 @@ impl Response {
     fn require_success(&self) -> Result<(), String> {
         match self.status {
             200 => Ok(()),
-            403 | 429 => Err("GitHub 暫時限制存取，請稍後再試。".into()),
-            code => Err(format!("無法取得更新，GitHub 回應 HTTP {code}。")),
+            403 | 429 => Err(crate::tr!("GitHub 暫時限制存取，請稍後再試。", "GitHub のアクセス制限中です。後でもう一度お試しください。", "GitHub is limiting requests. Try again later.").into()),
+            code => Err(crate::tf!("無法取得更新，GitHub 回應 HTTP {code}。", "更新を取得できません。GitHub の応答は HTTP {code} です。", "Could not fetch the update. GitHub returned HTTP {code}.")),
         }
     }
 
@@ -332,17 +384,17 @@ impl Response {
             WinHttpQueryHeaders(
                 self.request.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(),
                 Some(location.as_mut_ptr().cast()), &mut len, ptr::null_mut(),
-            ).map_err(|_| "GitHub 回傳的下載位置無效。")?;
+            ).map_err(|_| crate::tr!("GitHub 回傳的下載位置無效。", "GitHub が返したダウンロード先が無効です。", "GitHub returned an invalid download location."))?;
         }
         let text = String::from_utf16(&location[..len as usize / 2])
-            .map_err(|_| "無法辨識 GitHub 下載位置。")?;
-        let url = Url::parse(text.trim_end_matches('\0')).map_err(|_| "更新檔轉址無效。")?;
+            .map_err(|_| crate::tr!("無法辨識 GitHub 下載位置。", "GitHub のダウンロード先を読み取れません。", "Could not read the GitHub download location."))?;
+        let url = Url::parse(text.trim_end_matches('\0')).map_err(|_| crate::tr!("更新檔轉址無效。", "更新ファイルのリダイレクト先が無効です。", "Invalid update redirect."))?;
         if url.scheme() != "https" || url.port_or_known_default() != Some(443)
             || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some()
             || !matches!(url.host_str(), Some("release-assets.githubusercontent.com"
                 | "objects.githubusercontent.com" | "github-releases.githubusercontent.com"))
         {
-            return Err("更新檔轉址不屬於允許的 GitHub 下載站台。".into());
+            return Err(crate::tr!("更新檔轉址不屬於允許的 GitHub 下載站台。", "許可された GitHub ダウンロード先ではありません。", "The redirect is not an approved GitHub download site.").into());
         }
         Ok(url)
     }
@@ -355,7 +407,7 @@ impl Response {
         let mut total = 0;
         loop {
             if Instant::now() >= deadline {
-                return Err("下載逾時，請稍後再試。".into());
+                return Err(crate::tr!("下載逾時，請稍後再試。", "ダウンロードがタイムアウトしました。後でもう一度お試しください。", "Download timed out. Try again later.").into());
             }
             let mut count = 0u32;
             unsafe {
@@ -368,7 +420,7 @@ impl Response {
             }
             total += u64::from(count);
             if total > limit {
-                return Err("伺服器傳回的資料超過預期大小，已停止更新。".into());
+                return Err(crate::tr!("伺服器傳回的資料超過預期大小，已停止更新。", "受信データが想定サイズを超えたため、更新を中止しました。", "The response exceeded the expected size. Update stopped.").into());
             }
             consume(&buffer[..count as usize], total)?;
         }

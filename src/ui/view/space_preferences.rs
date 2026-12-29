@@ -74,8 +74,8 @@ fn moment(ms: u64) -> String {
 fn snapshot_label(value: Option<u64>, start: bool) -> String {
     match value {
         Some(t) => moment(t),
-        None if start => "選擇基準快照".into(),
-        None => "目前掃描結果".into(),
+        None if start => crate::tr!("選擇基準快照", "基準のスナップショットを選択", "Choose baseline snapshot").into(),
+        None => crate::tr!("目前掃描結果", "現在のスキャン結果", "Current scan").into(),
     }
 }
 
@@ -133,7 +133,7 @@ fn change_row(
                                     .text_size(px(12.))
                                     .text_color(rgb(TEAL))
                                     .bg(rgb(MINT))
-                                    .child("新增"),
+                                    .child(crate::tr!("新增", "新規", "New")),
                             )
                         }),
                 )
@@ -197,36 +197,36 @@ impl Browser {
         let groups = [
             (
                 List::Roots,
-                "掃描位置",
-                "包含所選資料夾及其子資料夾。",
+                crate::tr!("掃描位置", "スキャン対象", "Scan locations"),
+                crate::tr!("包含所選資料夾及其子資料夾。", "選択したフォルダーとサブフォルダーを含みます。", "Includes selected folders and their subfolders."),
                 &cfg.roots,
             ),
             (
                 List::Exclude,
-                "排除位置",
-                "下次掃描會略過這些資料夾及其子資料夾。",
+                crate::tr!("排除位置", "除外する場所", "Excluded locations"),
+                crate::tr!("下次掃描會略過這些資料夾及其子資料夾。", "次回のスキャンでは、これらのフォルダーとサブフォルダーを除外します。", "The next scan skips these folders and their subfolders."),
                 &cfg.exclude,
             ),
             (
                 List::Protect,
-                "保護位置",
+                crate::tr!("保護位置", "保護する場所", "Protected locations"),
                 if space::DUPLICATE_ANALYSIS {
-                    "仍會掃描和比對，檔案不能加入整理清單或從比對結果刪除。"
+                    crate::tr!("仍會掃描和比對，檔案不能加入整理清單或從比對結果刪除。", "スキャンと比較は行います。整理リストへの追加や比較結果からの削除はできません。", "Files are scanned and compared. You can’t add them to the cleanup list or delete them from comparison results.")
                 } else {
-                    "仍會掃描，檔案不能加入整理清單。"
+                    crate::tr!("仍會掃描，檔案不能加入整理清單。", "スキャンは行いますが、整理リストには追加できません。", "Files are scanned but can’t be added to the cleanup list.")
                 },
                 &cfg.protect,
             ),
             (
                 List::Prefer,
-                "優先保留",
-                "重複檔案優先保留這些位置的版本。",
+                crate::tr!("優先保留", "優先して残す", "Prefer to keep"),
+                crate::tr!("重複檔案優先保留這些位置的版本。", "重複ファイルは、これらの場所にあるものを優先して残します。", "Prefer to keep duplicates in these locations."),
                 &cfg.prefer,
             ),
             (
                 List::Discard,
-                "優先清理",
-                "重複檔案優先清理這些位置的版本。",
+                crate::tr!("優先清理", "優先して整理", "Prefer to remove"),
+                crate::tr!("重複檔案優先清理這些位置的版本。", "重複ファイルは、これらの場所にあるものを優先して整理します。", "Prefer to remove duplicates in these locations."),
                 &cfg.discard,
             ),
         ];
@@ -238,8 +238,8 @@ impl Browser {
             .flex_shrink_0()
             .px(px(pad))
             .pb(px(24.))
-            .child(section_title("掃描範圍與保護"))
-            .when(!enabled, |d| d.child(note("工作進行中，完成後即可變更掃描範圍和自動更新。")));
+            .child(section_title(crate::tr!("掃描範圍與保護", "スキャン範囲と保護", "Scan scope and protection")))
+            .when(!enabled, |d| d.child(note(crate::tr!("工作進行中，完成後即可變更掃描範圍和自動更新。", "作業が完了すると、スキャン範囲と自動更新の設定を変更できます。", "You can change scan scope and auto-update settings when the task finishes."))));
         for (section, (kind, label, hint, paths)) in groups.into_iter().enumerate() {
             if !space::DUPLICATE_ANALYSIS && matches!(kind, List::Prefer | List::Discard) {
                 continue;
@@ -270,13 +270,13 @@ impl Browser {
                                     line()
                                         .gap_2()
                                         .child(caption(label))
-                                        .child(minor(format!("{} 個位置", paths.len()))),
+                                        .child(minor(crate::tf!("{} 個位置", "{} か所", "{} locations", paths.len()))),
                                 )
                                 .child(note(hint)),
                         )
                         .child(
-                            chip(("index-add", section), "加入資料夾", enabled, TEAL)
-                                .tooltip(tip(format!("加入「{label}」")))
+                            chip(("index-add", section), crate::tr!("加入資料夾", "フォルダーを追加", "Add folder"), enabled, TEAL)
+                                .tooltip(tip(crate::tf!("加入「{label}」", "「{label}」に追加", "Add to {label}")))
                                 .when(enabled, |d| {
                                     d.on_click(cx.listener(move |this, _, _, cx| {
                                         this.space_pick(kind, cx);
@@ -309,7 +309,7 @@ impl Browser {
                                 .flex_shrink_0()
                                 .text_size(px(12.))
                                 .text_color(rgb(if enabled { MUTED } else { DIM }))
-                                .tooltip(tip(format!("從「{label}」移除，保留磁碟上的資料夾")))
+                                .tooltip(tip(crate::tf!("從「{label}」移除，保留磁碟上的資料夾", "「{label}」から除外します。ディスク上のフォルダーは残ります", "Remove from {label} and keep the folder on disk")))
                                 .when(enabled, |d| {
                                     d.cursor_pointer().hover(|d| d.bg(rgb(HOVER))).on_click(
                                         cx.listener(move |this, _, _, cx| {
@@ -319,14 +319,14 @@ impl Browser {
                                     )
                                 })
                                 .child(icon("\u{e711}", MUTED, 10.))
-                                .child("移除"),
+                                .child(crate::tr!("移除", "削除", "Remove")),
                         ),
                 );
             }
             content = content.child(block);
         }
         content = content
-            .child(section_title("更新與儲存"))
+            .child(section_title(crate::tr!("更新與儲存", "更新と保存", "Updates and storage")))
             .child(
                 line()
                     .w_full()
@@ -343,10 +343,10 @@ impl Browser {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(caption("自動更新掃描結果"))
-                            .child(note("已有結果時，每 15 分鐘在閒置期間更新。")),
+                            .child(caption(crate::tr!("自動更新掃描結果", "スキャン結果を自動更新", "Update scan results automatically")))
+                            .child(note(crate::tr!("已有結果時，每 15 分鐘在閒置期間更新。", "結果がある場合、アイドル時に 15 分ごとに更新します。", "Existing results update every 15 minutes while idle."))),
                     )
-                    .child(minor(if cfg.auto { "開啟" } else { "關閉" }))
+                    .child(minor(if cfg.auto { crate::tr!("開啟", "オン", "On") } else { crate::tr!("關閉", "オフ", "Off") }))
                     .child(
                         line()
                             .id("index-auto-switch")
@@ -357,7 +357,7 @@ impl Browser {
                             .flex_shrink_0()
                             .bg(rgb(if cfg.auto { TEAL } else { DIM }))
                             .when(cfg.auto, |d| d.justify_end())
-                            .tooltip(tip("切換自動更新"))
+                            .tooltip(tip(crate::tr!("切換自動更新", "自動更新の切り替え", "Toggle automatic updates")))
                             .when(!enabled, |d| d.opacity(0.5))
                             .when(enabled, |d| {
                                 d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
@@ -385,17 +385,17 @@ impl Browser {
                             .min_w_0()
                             .w_full()
                             .gap_2()
-                            .child(caption("本機索引與快取"))
+                            .child(caption(crate::tr!("本機索引與快取", "ローカルのインデックスとキャッシュ", "Local index and cache")))
                             .child(
-                                minor(format!("已用 {}", format_bytes(s.used)))
+                                minor(crate::tf!("已用 {}", "使用済み {}", "{} used", format_bytes(s.used)))
                                     .flex_1()
                                     .min_w_0(),
                             )
                             .when(s.skipped != 0 && width >= 620., |d| {
-                                d.child(minor(format!("上次略過 {} 項", s.skipped)))
+                                d.child(minor(crate::tf!("上次略過 {} 項", "前回は {} 件をスキップ", "{} items skipped last time", s.skipped)))
                             })
                             .when(!crate::storage::portable(), |d| d.child(
-                                chip("index-storage", "更換位置", storage_enabled, TEAL).when(
+                                chip("index-storage", crate::tr!("更換位置", "場所を変更", "Change location"), storage_enabled, TEAL).when(
                                     storage_enabled,
                                     |d| {
                                         d.on_click(cx.listener(|this, _, _, cx| {
@@ -414,9 +414,9 @@ impl Browser {
                             .child(path_text("index-storage-path", &cfg.folder())),
                     )
                     .child(note(if crate::storage::portable() {
-                        "攜帶版的索引與快取固定放在 Data 資料夾，按電腦、帳號與磁碟位置分開保存。"
+                        crate::tr!("攜帶版的索引與快取固定放在 Data 資料夾，按電腦、帳號與磁碟位置分開保存。", "ポータブル版のインデックスとキャッシュは、PC、アカウント、ドライブの場所ごとに Data フォルダーに保存されます。", "The portable edition stores indexes and caches in Data, separately for each computer, account and drive location.")
                     } else {
-                        "更換位置時，舊索引與快照仍保留在原處。"
+                        crate::tr!("更換位置時，舊索引與快照仍保留在原處。", "保存場所を変えても、既存のインデックスとスナップショットは元の場所に残ります。", "Changing the location leaves existing indexes and snapshots in place.")
                     })),
             )
             .child(
@@ -433,13 +433,13 @@ impl Browser {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(caption("清除目前位置的索引"))
+                            .child(caption(crate::tr!("清除目前位置的索引", "現在の場所のインデックスを消去", "Clear index at current location")))
                             .child(note(
-                                "一併清除容量快照與快取，並關閉自動更新。原始檔案會保留。",
+                                crate::tr!("一併清除容量快照與快取，並關閉自動更新。原始檔案會保留。", "使用量のスナップショットとキャッシュも消去し、自動更新をオフにします。元のファイルは残ります。", "Also clears usage snapshots and caches and turns off automatic updates. Original files are kept."),
                             )),
                     )
                     .child(
-                        chip("index-clear", "清除索引與快取", storage_enabled, RED).when(
+                        chip("index-clear", crate::tr!("清除索引與快取", "インデックスとキャッシュを消去", "Clear index and cache"), storage_enabled, RED).when(
                             storage_enabled,
                             |d| {
                                 d.on_click(cx.listener(|this, _, _, cx| {
@@ -497,7 +497,7 @@ impl Browser {
                         cx.notify();
                     }))
             })
-            .child(minor(if start { "基準" } else { "結束" }).flex_shrink_0())
+            .child(minor(if start { crate::tr!("基準", "基準", "From") } else { crate::tr!("結束", "終了", "To") }).flex_shrink_0())
             .child(
                 div()
                     .min_w_0()
@@ -592,9 +592,9 @@ impl Browser {
                     .flex_shrink_0()
                     .bg(rgb(SOFT))
                     .child(minor(if start {
-                        "選擇基準快照"
+                        crate::tr!("選擇基準快照", "基準のスナップショットを選択", "Choose baseline snapshot")
                     } else {
-                        "選擇結束快照或目前掃描結果"
+                        crate::tr!("選擇結束快照或目前掃描結果", "終了時点のスナップショットまたは現在のスキャン結果を選択", "Choose the ending snapshot or current scan")
                     })),
             )
             .child(div().flex_1().min_h_0().child(list))
@@ -609,16 +609,16 @@ impl Browser {
         let save = chip(
             "changes-save",
             if s.snapshots.is_empty() {
-                "建立第一份快照"
+                crate::tr!("建立第一份快照", "最初のスナップショットを作成", "Create first snapshot")
             } else if compact {
-                "快照"
+                crate::tr!("快照", "スナップショット", "Snapshot")
             } else {
-                "建立快照"
+                crate::tr!("建立快照", "スナップショットを作成", "Create snapshot")
             },
             enabled,
             TEAL,
         )
-        .tooltip(tip("保存目前的掃描結果，供之後比較。快照不會複製檔案。"))
+        .tooltip(tip(crate::tr!("保存目前的掃描結果，供之後比較。快照不會複製檔案。", "後で比較できるよう現在のスキャン結果を保存します。ファイルはコピーしません。", "Save the current scan for comparison. Snapshots don’t copy files.")))
         .when(enabled, |d| {
             d.on_click(cx.listener(|this, _, _, cx| {
                 this.space.change_mode = 0;
@@ -638,15 +638,15 @@ impl Browser {
                     .px_3()
                     .child(icon("\u{e81c}", DIM, 27.))
                     .child(caption(if s.loading() {
-                        "正在載入快照"
+                        crate::tr!("正在載入快照", "スナップショットを読み込み中", "Loading snapshots")
                     } else {
-                        "尚未建立容量快照"
+                        crate::tr!("尚未建立容量快照", "使用量のスナップショットはまだありません", "No usage snapshots yet")
                     }))
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(MUTED))
-                            .child("快照只記錄掃描結果。下次掃描後，就能比較哪些檔案占用更多空間。"),
+                            .child(crate::tr!("快照只記錄掃描結果。下次掃描後，就能比較哪些檔案占用更多空間。", "スナップショットにはスキャン結果だけを記録します。次回のスキャン後、使用量が増えたファイルを確認できます。", "Snapshots record only scan results. After the next scan, compare which files use more space.")),
                     )
                     .when(!s.loading(), |d| {
                         d.child(save.mt_2().bg(rgb(MINT)).border_color(rgb(MINT)))
@@ -672,16 +672,16 @@ impl Browser {
             .min_w_0()
             .gap(px(if narrow { 4. } else { 8. }));
         for (i, (label, when)) in [
-            ("今天", first_today),
-            ("近 7 天", earlier(7)),
-            ("近 30 天", earlier(30)),
+            (crate::tr!("今天", "今日", "Today"), first_today),
+            (crate::tr!("近 7 天", "過去 7 日間", "Last 7 days"), earlier(7)),
+            (crate::tr!("近 30 天", "過去 30 日間", "Last 30 days"), earlier(30)),
         ]
         .into_iter()
         .enumerate()
         {
             let hint = when
-                .map(|t| format!("從 {} 比較到目前掃描結果", moment(t)))
-                .unwrap_or_else(|| "今天尚未建立快照".to_owned());
+                .map(|t| crate::tf!("從 {} 比較到目前掃描結果", "{} と現在のスキャン結果を比較", "Compare {} with the current scan", moment(t)))
+                .unwrap_or_else(|| crate::tr!("今天尚未建立快照", "今日のスナップショットはまだありません", "No snapshots today").to_owned());
             shortcuts = shortcuts.child(
                 chip(
                     ("changes-period", i),
@@ -706,12 +706,12 @@ impl Browser {
         }
         shortcuts = shortcuts
             .child(
-                chip("changes-custom", "自訂", enabled, TEAL)
+                chip("changes-custom", crate::tr!("自訂", "カスタム", "Custom"), enabled, TEAL)
                     .when(narrow, |d| d.px(px(7.)))
                     .when(s.custom_history, |d| {
                         d.bg(rgb(MINT)).border_color(rgb(TEAL))
                     })
-                    .tooltip(tip("比較兩份快照，或和目前掃描結果比較"))
+                    .tooltip(tip(crate::tr!("比較兩份快照，或和目前掃描結果比較", "2 つのスナップショットを比較するか、現在のスキャン結果と比較します", "Compare two snapshots or compare one with the current scan")))
                     .when(enabled, |d| {
                         d.on_click(cx.listener(|this, _, _, cx| {
                             this.space.custom_history = !this.space.custom_history;
@@ -724,7 +724,7 @@ impl Browser {
             )
             .child(div().flex_1())
             .when(width >= 630., |d| {
-                d.child(minor(format!("{} 筆快照", s.snapshots.len())))
+                d.child(minor(crate::tf!("{} 筆快照", "スナップショット {} 件", "{} snapshots", s.snapshots.len())))
             })
             .child(save);
         let reversed = matches!((s.start, s.end), (Some(a), Some(b)) if a >= b);
@@ -746,7 +746,7 @@ impl Browser {
             let end = self.snapshot_field(false, enabled, cx);
             let go = chip(
                 "changes-run",
-                "比較",
+                crate::tr!("比較", "比較", "Compare"),
                 compare,
                 if compare { PAPER } else { MUTED },
             )
@@ -778,7 +778,7 @@ impl Browser {
                 );
             }
             if reversed {
-                toolbar = toolbar.child(minor("結束時間必須晚於基準時間。").text_color(rgb(RED)));
+                toolbar = toolbar.child(minor(crate::tr!("結束時間必須晚於基準時間。", "終了日時は基準日時より後にしてください。", "The end time must be later than the baseline.")).text_color(rgb(RED)));
             }
         }
         let mut page = page.child(toolbar);
@@ -787,13 +787,13 @@ impl Browser {
         }
         let Some(changes) = s.changes.as_ref() else {
             let (heading, hint) = if !enabled {
-                ("正在處理", "完成後即可查看容量變化。")
+                (crate::tr!("正在處理", "処理中", "Processing"), crate::tr!("完成後即可查看容量變化。", "完了後に使用量の変化を確認できます。", "Usage changes will appear when processing finishes."))
             } else if s.custom_history {
-                ("比較兩個時間點", "選好基準與結束時間，再按「比較」。")
+                (crate::tr!("比較兩個時間點", "2 つの時点を比較", "Compare two points in time"), crate::tr!("選好基準與結束時間，再按「比較」。", "基準と終了の日時を選び、「比較」を押してください。", "Choose the start and end times, then select Compare."))
             } else {
                 (
-                    "選擇要比較的時段",
-                    "選擇上方時段與目前的掃描結果比較，或用「自訂」指定兩份快照。",
+                    crate::tr!("選擇要比較的時段", "比較する期間を選択", "Choose a comparison period"),
+                    crate::tr!("選擇上方時段與目前的掃描結果比較，或用「自訂」指定兩份快照。", "上の期間を選んで現在のスキャン結果と比較するか、「カスタム」で 2 つのスナップショットを指定します。", "Select a period above to compare with the current scan, or choose Custom to compare two snapshots."),
                 )
             };
             return page.child(
@@ -811,7 +811,7 @@ impl Browser {
                     .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(hint))
                     .when(!s.custom_history && enabled, |d| {
                         let newest = moment(s.snapshots[0]);
-                        d.child(minor(format!("最近快照　{newest}")))
+                        d.child(minor(crate::tf!("最近快照　{newest}", "最新のスナップショット　{newest}", "Latest snapshot　{newest}")))
                     }),
             );
         };
@@ -825,9 +825,9 @@ impl Browser {
             .h(px(42.))
             .flex_shrink_0();
         for (index, (name, count)) in [
-            ("檔案", changes.files.len()),
-            ("資料夾", changes.folders.len()),
-            ("新增檔", changes.added as usize),
+            (crate::tr!("檔案", "ファイル", "Files"), changes.files.len()),
+            (crate::tr!("資料夾", "フォルダー", "Folders"), changes.folders.len()),
+            (crate::tr!("新增檔", "新規ファイル", "New files"), changes.added as usize),
         ]
         .into_iter()
         .enumerate()
@@ -844,7 +844,7 @@ impl Browser {
                     true,
                     if mode == index { TEAL } else { MUTED },
                 )
-                .tooltip(tip(format!("{name}　{count} 項")))
+                .tooltip(tip(crate::tf!("{name}　{count} 項", "{name}　{count} 件", "{name}　{count} items")))
                 .when(narrow, |d| d.px(px(6.)))
                 .when(mode == index, |d| d.bg(rgb(MINT)).border_color(rgb(MINT)))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -861,7 +861,7 @@ impl Browser {
         let net = line()
             .flex_shrink_0()
             .gap_2()
-            .child(minor("淨變化"))
+            .child(minor(crate::tr!("淨變化", "純増減", "Net change")))
             .child(caption(signed(changes.net)).text_color(rgb(delta_color(changes.net))));
         if !s.custom_history {
             page = page.child(
@@ -899,9 +899,9 @@ impl Browser {
         if count == 0 {
             return page.child(line().flex_1().min_h_0().justify_center().child(minor(
                 if mode == 2 {
-                    "這段期間沒有新增檔案"
+                    crate::tr!("這段期間沒有新增檔案", "この期間に追加されたファイルはありません", "No new files in this period")
                 } else {
-                    "這段期間未記錄到變化"
+                    crate::tr!("這段期間未記錄到變化", "この期間に記録された変化はありません", "No changes recorded in this period")
                 },
             )));
         }
@@ -954,12 +954,12 @@ impl Browser {
                 .flex_shrink_0()
                 .bg(rgb(SOFT))
                 .child(minor(if mode == 1 {
-                    "所在資料夾（僅統計直屬檔案）"
+                    crate::tr!("所在資料夾（僅統計直屬檔案）", "保存先フォルダー（直下のファイルのみ）", "Containing folder (direct files only)")
                 } else {
-                    "名稱與所在位置"
+                    crate::tr!("名稱與所在位置", "名前と場所", "Name and location")
                 }))
                 .child(div().flex_1())
-                .child(minor("磁碟占用變化")),
+                .child(minor(crate::tr!("磁碟占用變化", "ディスク使用量の変化", "Change on disk"))),
         )
         .child(div().flex_1().min_h_0().min_w_0().child(list))
     }
