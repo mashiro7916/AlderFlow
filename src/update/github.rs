@@ -86,6 +86,7 @@ pub(crate) struct Release {
     asset_id: u64,
     pub(crate) version: String,
     pub(crate) notes: ReleaseNotes,
+    pub(crate) is_downgrade: bool,
     pub(crate) size: u64,
     pub(crate) digest: String,
 }
@@ -211,15 +212,17 @@ fn latest_release(channel: Channel, deadline: Instant) -> Result<Option<(Version
     Ok(None)
 }
 
-pub(crate) fn check(channel: Channel) -> Result<Check, String> {
+pub(crate) fn check(channel: Channel, newer_versions_only: bool) -> Result<Check, String> {
     let deadline = Instant::now() + Duration::from_secs(45);
     let Some((version, latest)) = latest_release(channel, deadline)? else {
         return Ok(Check::NoRelease);
     };
     let current = Version::parse(VERSION).map_err(|_| crate::tr!("無法辨識目前版本。", "現在のバージョンを判別できません。", "Could not identify the current version."))?;
-    // An explicit channel switch can intentionally return to an older stable
-    // build. Within a channel, never offer the same version or a downgrade.
-    if channel == Channel::installed() && !version.cmp_precedence(&current).is_gt() {
+    // Only a deliberate channel switch can opt into an older release.
+    // SemVer ranks X.Y.Z-dev.N below X.Y.Z, regardless of the build number.
+    let order = version.cmp_precedence(&current);
+    let allow_downgrade = !newer_versions_only && channel != Channel::installed();
+    if order.is_eq() || (order.is_lt() && !allow_downgrade) {
         return Ok(Check::Current);
     }
 
@@ -239,6 +242,7 @@ pub(crate) fn check(channel: Channel) -> Result<Check, String> {
     Ok(Check::Available(Release {
         asset_id: asset.id,
         version: version.to_string(),
+        is_downgrade: order.is_lt(),
         notes,
         size: asset.size,
         digest,

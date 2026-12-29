@@ -1,6 +1,7 @@
 use super::*;
 use super::dialogs::modal_action;
 use super::settings::choice;
+use super::integration_view::switch_row;
 use crate::update::{self, github::{self, Channel, Check, Release}};
 
 #[derive(Default)]
@@ -56,9 +57,10 @@ impl Browser {
             return;
         }
         let channel = self.prefs.update_channel;
+        let newer_versions_only = self.prefs.newer_versions_only;
         let token = Arc::new(());
         self.settings.update = UpdateState::Checking(token.clone());
-        let request = cx.background_spawn(async move { github::check(channel) });
+        let request = cx.background_spawn(async move { github::check(channel, newer_versions_only) });
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |this, cx| {
@@ -244,6 +246,30 @@ impl Browser {
                 "Development builds include experimental features and may be less stable."
             ), SECONDARY).mt_2());
         }
+        if !state.downloading() {
+            body = body.child(
+                switch_row(
+                    "newer-versions-only",
+                    crate::tr!("只顯示較新的版本", "新しいバージョンのみ表示", "Only show newer versions"),
+                    crate::tr!(
+                        "切換頻道時也會略過舊版。若要切回較舊的版本，請關閉此選項再檢查更新。",
+                        "チャネルを切り替えても旧版は表示されません。旧版に戻すには、オフにして更新を確認してください。",
+                        "Older releases are hidden even when switching channels. To go back, turn this off and check again."
+                    ),
+                    self.prefs.newer_versions_only,
+                )
+                .mt_2()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.settings.update.downloading() {
+                        return;
+                    }
+                    this.prefs.newer_versions_only = !this.prefs.newer_versions_only;
+                    // Drop the previous offer or request token before applying a new filter.
+                    this.settings.update = UpdateState::Idle;
+                    this.save_preferences(cx);
+                })),
+            );
+        }
         let mut status = div().w_full().pt_3();
         status = match state {
             Idle => status.child(message(crate::tf!(
@@ -262,11 +288,10 @@ impl Browser {
                 "No releases on the {target} channel yet."
             ), SECONDARY)),
             Current => status.child(message(crate::tf!(
-                "目前已是最新{target}。",
-                "最新の{target}を使用しています。",
-                "You’re running the latest {target} release."
+                "目前沒有較新的{target}。",
+                "現在より新しい{target}はありません。",
+                "No newer release is available on the {target} channel."
             ), SUCCESS)),
-            Failed(reason) => status.child(message(reason.clone(), RED)),
             Downloading { release, percent, .. } => {
                 let title = if *percent == 100 {
                     crate::tr!(
@@ -314,11 +339,11 @@ impl Browser {
                 };
                 status = status
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(question))
-                    .when(switching && channel == Channel::Stable, |d| {
+                    .when(release.is_downgrade, |d| {
                         d.child(message(crate::tr!(
-                            "穩定版的版本號可能較低。較舊的版本可能無法從設定切回開發版。",
-                            "安定版のバージョン番号が低い場合があります。古いバージョンでは設定から開発版に戻せないことがあります。",
-                            "Stable may have a lower version number. Older versions may not let you switch back to Development in Settings."
+                            "這會安裝較舊的版本，部分功能可能無法使用。",
+                            "旧版に戻すと、一部の機能が使えなくなる場合があります。",
+                            "This installs an older version. Some features may no longer be available."
                         ), SECONDARY).mt_2())
                     })
                     .child(message(crate::tf!(

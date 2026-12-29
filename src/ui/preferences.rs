@@ -36,6 +36,7 @@ pub(super) struct Preferences {
     pub(super) thumbnails: bool,
     pub(super) disk_space: bool,
     pub(super) update_channel: crate::update::github::Channel,
+    pub(super) newer_versions_only: bool,
 }
 
 impl Default for Preferences {
@@ -49,6 +50,7 @@ impl Default for Preferences {
             thumbnails: true,
             disk_space: true,
             update_channel: crate::update::github::Channel::default(),
+            newer_versions_only: true,
         }
     }
 }
