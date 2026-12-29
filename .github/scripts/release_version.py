@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import tomllib
 
 
@@ -82,12 +83,38 @@ def reserve(pr, bump):
     raise SystemExit("main kept moving. Re-run this workflow to reserve the version.")
 
 
+def merged_pr_for_push():
+    # The checked-out main branch can advance during the queue wait. Only the
+    # commit that triggered this run may decide which PR supplies the label.
+    if os.environ["GITHUB_REF"] != "refs/heads/main":
+        raise SystemExit("Only main pushes can reserve a release.")
+    sha = os.environ["GITHUB_SHA"]
+    repo = os.environ["GITHUB_REPOSITORY"]
+    endpoint = f"repos/{repo}/commits/{sha}/pulls?per_page=100"
+    # A push event can arrive just before the merge is visible via the API.
+    for delay in (0, 3, 8):
+        time.sleep(delay)
+        pulls = json.loads(subprocess.check_output(["gh", "api", endpoint]))
+        matches = [pr for pr in pulls if pr.get("merged_at")
+                   and pr["base"]["ref"] == "main"
+                   and pr["base"]["repo"]["full_name"].lower() == repo.lower()
+                   and pr.get("merge_commit_sha") == sha]
+        if len(matches) > 1:
+            raise SystemExit("Multiple merged PRs match this push. No version was changed.")
+        if matches:
+            return matches[0]
+    return None
+
+
 def main():
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    pr = event["pull_request"]
-    if event["action"] != "closed" or not pr["merged"] or pr["base"]["ref"] != "main":
-        raise SystemExit("Only pull requests merged into main can reserve a release.")
+    pr = merged_pr_for_push()
+    if pr is None:
+        print("No merged PR matches this main push. Skipping release.")
+        return
     labels = {label["name"].lower() for label in pr["labels"]} & {"major", "minor", "patch"}
+    if not labels:
+        print(f"PR #{pr['number']} has no version label. Skipping release.")
+        return
     if len(labels) != 1:
         raise SystemExit("Use exactly one release label: patch, minor, or major. No version was changed.")
     tag, sha = reserve(pr, labels.pop())
