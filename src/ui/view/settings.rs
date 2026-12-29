@@ -305,7 +305,7 @@ impl Browser {
                         .on_click(cx.listener(|this, _, _, cx| this.settings_page(Windows, cx))))
             } else if page == Version {
                 modal_footer()
-                    .child(minor("更新來源　GitHub · mashiro7916/alderfiles").flex_1().min_w_0())
+                    .child(minor("更新來源　GitHub · mashiro7916/AlderFlow").flex_1().min_w_0())
                     .child(modal_action("version-close", None)
                         .child("關閉")
                         .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))))

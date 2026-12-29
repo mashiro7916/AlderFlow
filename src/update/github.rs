@@ -17,8 +17,8 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-const API: &str = "https://api.github.com/repos/mashiro7916/alderfiles/releases/latest";
-const DOWNLOAD: &str = "https://github.com/mashiro7916/alderfiles/releases/download";
+// Pin both requests to the same repository identity across GitHub renames.
+const RELEASES: &str = "https://api.github.com/repositories/1493827030/releases";
 const ASSET: &str = "AlderFlow-Update-x64.exe";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const CANCELLED: &str = "已取消下載。";
@@ -31,6 +31,7 @@ pub(crate) enum Check {
 
 #[derive(Clone)]
 pub(crate) struct Release {
+    asset_id: u64,
     pub(crate) version: String,
     pub(crate) notes: String,
     pub(crate) size: u64,
@@ -48,6 +49,7 @@ struct Metadata {
 
 #[derive(Deserialize)]
 struct Asset {
+    id: u64,
     name: String,
     state: String,
     size: u64,
@@ -63,7 +65,8 @@ fn stable_version(raw: &str) -> Result<Version, String> {
 
 pub(crate) fn check() -> Result<Check, String> {
     let deadline = Instant::now() + Duration::from_secs(45);
-    let response = Response::get(&Url::parse(API).expect("fixed GitHub API URL"), true)?;
+    let latest_url = Url::parse(&format!("{RELEASES}/latest")).expect("fixed GitHub API URL");
+    let response = Response::get(&latest_url, true)?;
     if response.status == 404 {
         return Ok(Check::NoRelease);
     }
@@ -85,7 +88,7 @@ pub(crate) fn check() -> Result<Check, String> {
     }
 
     let asset = latest.assets.into_iter()
-        .find(|a| a.name == ASSET && a.state == "uploaded")
+        .find(|a| a.id != 0 && a.name == ASSET && a.state == "uploaded")
         .ok_or_else(|| format!("v{version} 尚未提供 Windows x64 更新檔，請稍後再試。"))?;
     if !(1..=MAX_BYTES).contains(&asset.size) {
         return Err("更新檔大小不符合限制，已停止更新。".into());
@@ -102,6 +105,7 @@ pub(crate) fn check() -> Result<Check, String> {
         notes.push('…');
     }
     Ok(Check::Available(Release {
+        asset_id: asset.id,
         version: version.to_string(),
         notes,
         size: asset.size,
@@ -114,12 +118,12 @@ pub(crate) fn download(
     out: &mut File,
     progress: impl Fn(u64) -> bool,
 ) -> Result<(), String> {
-    let version = stable_version(&release.version)?;
     if !(1..=MAX_BYTES).contains(&release.size) {
         return Err("更新檔大小不符合限制。".into());
     }
     let deadline = Instant::now() + Duration::from_secs(15 * 60);
-    let mut url = Url::parse(&format!("{DOWNLOAD}/v{version}/{ASSET}"))
+    // Request the exact asset selected above; only the GitHub CDN may receive a redirect.
+    let mut url = Url::parse(&format!("{RELEASES}/assets/{}", release.asset_id))
         .map_err(|_| "無法建立更新檔網址。")?;
     let mut redirects = 0;
     let response = loop {
