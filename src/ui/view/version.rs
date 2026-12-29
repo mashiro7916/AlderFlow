@@ -292,6 +292,7 @@ impl Browser {
                 "現在より新しい{target}はありません。",
                 "No newer release is available on the {target} channel."
             ), SUCCESS)),
+            Failed(reason) => status.child(message(reason.clone(), RED)),
             Downloading { release, percent, .. } => {
                 let title = if *percent == 100 {
                     crate::tr!(
