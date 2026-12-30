@@ -2,6 +2,7 @@
 pub(crate) mod batch;
 pub(crate) mod clip_image;
 pub(crate) mod drag;
+pub(crate) mod frequent;
 pub(crate) mod locks;
 pub(crate) mod paste_file;
 pub(crate) mod watch;

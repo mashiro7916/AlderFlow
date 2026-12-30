@@ -31,7 +31,7 @@ impl Browser {
         } else {
             &[
                 &[Open, FolderTree, NewFromSelection, Parent, Preview],
-                &[Cut, Copy, FullPath, Collect, ToOther, MoveOther],
+                &[Cut, Copy, FullPath, ToggleFrequent, Collect, ToOther, MoveOther],
                 &[Compress, Extract, QueryLocks],
                 &[Rename, Delete, Properties],
             ]
@@ -39,7 +39,7 @@ impl Browser {
         let visible = |c: &Cmd| match c {
             FolderTree => context.is_some_and(|menu| menu.folder.is_some()),
             Swap | OtherHere | ToOther | MoveOther => !self.single,
-            Extract | QueryLocks | NewFromSelection => self.can(*c),
+            ToggleFrequent | Extract | QueryLocks | NewFromSelection => self.can(*c),
             _ => true,
         };
         let groups: Vec<Vec<_>> = groups
@@ -109,6 +109,8 @@ impl Browser {
                     ui_label!("全部解壓縮至…", "すべて展開…", "Extract all to…")
                 } else if cmd == Pin && self.pins.contains(&self.tab().path) {
                     ui_label!("移除收藏", "お気に入りから削除", "Remove from favorites")
+                } else if cmd == ToggleFrequent && self.selection_is_frequent() {
+                    ui_label!("從常用移除", "よく使うファイルから削除", "Remove from Frequent")
                 } else if cmd == Rename && self.tab().selected.len() > 1 {
                     ui_label!("批次改名", "一括で名前を変更", "Batch rename")
                 } else {

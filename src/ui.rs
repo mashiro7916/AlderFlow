@@ -43,6 +43,7 @@ use thumbnails::{LayoutMode, Media, Thumbnails, media};
 mod renamer;
 use renamer::BatchPanel;
 mod commands;
+mod frequent;
 mod integration_ui;
 mod marquee;
 mod smart_paste;
@@ -91,6 +92,7 @@ struct FileMenu {
 enum Modal {
     FolderTree(Entity<view::folder_tree::FolderTree>),
     Settings,
+    Frequent(Arc<frequent::Ranking>),
     Locks,
     Extract(Extraction),
     ClearHistory,
@@ -127,6 +129,7 @@ enum Cmd {
     Timeline,
     Undo,
     Collect,
+    ToggleFrequent,
     ShowBasket,
     Back,
     Forward,
@@ -194,6 +197,7 @@ struct Browser {
     single: bool,
     hidden: bool,
     pins: Vec<PathBuf>,
+    frequent_files: frequent::SavedFiles,
     places: Places,
     drives: Places,
     focus: FocusHandle,
@@ -306,6 +310,7 @@ impl Browser {
             single: s.single,
             hidden: s.hidden,
             pins: s.pinned_paths(),
+            frequent_files: s.frequent_files(),
             places,
             drives: vec![],
             focus,

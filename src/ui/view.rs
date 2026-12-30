@@ -25,6 +25,7 @@ mod dialogs;
 pub(super) mod drag_drop;
 mod file_rows;
 pub(super) mod folder_tree;
+mod frequent_view;
 mod gallery;
 mod lock_view;
 mod pane;
@@ -84,8 +85,11 @@ fn file_icon(e: &Entry) -> Div {
     if e.dir {
         return icon("\u{e8b7}", GOLD, 17.);
     }
-    let ext = e
-        .path
+    path_icon(&e.path)
+}
+
+fn path_icon(path: &Path) -> Div {
+    let ext = path
         .extension()
         .and_then(|x| x.to_str())
         .unwrap_or("")
@@ -133,6 +137,7 @@ fn desc(c: Cmd) -> (&'static str, UiLabel, &'static str) {
         Extract => ("\u{e896}", ui_label!("解壓縮至…", "展開先を選択…", "Extract to…"), ""),
         Timeline => ("\u{e81c}", ui_label!("操作紀錄", "操作履歴", "History"), "Ctrl+Shift+H"),
         Undo => ("\u{e7a7}", ui_label!("復原", "元に戻す", "Undo"), "Ctrl+Z"),
+        ToggleFrequent => ("\u{e718}", ui_label!("加入常用", "よく使うファイルに追加", "Add to Frequent"), ""),
         Collect => ("\u{e710}", ui_label!("加入暫存籃", "バスケットに追加", "Add to basket"), "Ctrl+B"),
         ShowBasket => ("\u{e7bf}", ui_label!("暫存籃", "バスケット", "Basket"), "Ctrl+Shift+B"),
         Back => ("\u{e72b}", ui_label!("上一頁", "戻る", "Back"), "Alt+←"),

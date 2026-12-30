@@ -50,6 +50,8 @@ impl Browser {
             return false;
         }
         match c {
+            ToggleFrequent => !archive && !self.space.visible && n > 0
+                && t.selected.iter().all(|&i| t.entries.get(i).is_some_and(|e| !e.dir)),
             QueryLocks => n > 0 && t.selected.iter().all(|&i| !t.entries[i].dir),
             Compress => n > 0,
             Extract => {
@@ -152,6 +154,7 @@ impl Browser {
                 }
                 self.prompt(Modal::Timeline { selected, confirm }, w, cx);
             }
+            ToggleFrequent => self.toggle_frequent(self.tab().paths(), cx),
             Collect => self.collect_paths(self.tab().paths(), cx),
             ShowBasket => {
                 self.basket_scroll = UniformListScrollHandle::new();

@@ -141,6 +141,7 @@ impl Browser {
             Modal::Settings => {
                 return modal_backdrop().child(self.settings_view(bounds, cx));
             }
+            Modal::Frequent(ranking) => return self.frequent_modal(ranking, bounds, cx),
             Modal::Locks => return self.locks_modal(bounds, cx),
             Modal::FolderTree(tree) => return modal_backdrop().child(tree.clone()),
             Modal::Extract(request) => {

@@ -203,9 +203,70 @@ impl Browser {
             )))
     }
 
+    fn frequent_preferences(&self, cx: &Cx) -> Div {
+        let limit = self.prefs.frequent_limit;
+        let step = |id: &'static str, glyph: &'static str, label: &'static str, next: u8| {
+            let enabled = next != limit;
+            line()
+                .id(id)
+                .size(px(34.))
+                .flex_shrink_0()
+                .justify_center()
+                .rounded_md()
+                .tooltip(tip(label))
+                .child(icon(glyph, if enabled { SECONDARY } else { DISABLED }, 13.))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(rgb(HOVER)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.prefs.frequent_limit = next;
+                            this.save_preferences(cx);
+                        }))
+                })
+        };
+        let adjust = line()
+            .h(px(36.))
+            .flex_shrink_0()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(CONTROL))
+            .bg(rgb(PAPER))
+            .child(step("frequent-less", "\u{e738}", crate::tr!(
+                "減少一名", "1 件減らす", "Show one fewer file"
+            ), limit.saturating_sub(1)))
+            .child(div().w(px(42.)).text_center().font_weight(FontWeight::SEMIBOLD).child(limit.to_string()))
+            .child(step("frequent-more", "\u{e710}", crate::tr!(
+                "增加一名", "1 件増やす", "Show one more file"
+            ), limit.saturating_add(1).min(100)));
+        let mut controls = line().w_full().px_2().py_1().gap_2().child(adjust);
+        for (value, label) in [(0u8, crate::tr!("關閉", "オフ", "Off")), (5, "5"), (10, "10"), (20, "20")] {
+            controls = controls.child(
+                choice("frequent-limit", usize::from(value), label, limit == value)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.prefs.frequent_limit = value;
+                        this.save_preferences(cx);
+                    })),
+            );
+        }
+        div()
+            .child(section(crate::tr!(
+                "快速存取 · 常用排行顯示數量",
+                "クイックアクセス · よく使うファイルの表示件数",
+                "Quick access · Most used files"
+            )))
+            .child(hint(crate::tr!(
+                "依 Windows 互動次數顯示前 1 至 100 名。設為 0 時只顯示手動加入的檔案，不讀取 Windows 紀錄。",
+                "Windows の操作回数順に上位 1～100 件を表示します。0 にすると履歴を読み込まず、固定したファイルだけを表示します。",
+                "Show the top 1–100 files by Windows interaction count. Set to 0 to show only pinned files and skip reading Windows history."
+            )))
+            .child(controls)
+    }
+
     fn browsing_preferences(&self, cx: &Cx) -> Div {
         use NewTabView::{Auto, Fixed, Inherit};
         div()
+            .child(self.frequent_preferences(cx))
+            .child(divider())
             .child(section(crate::tr!("新分頁的檢視方式", "新しいタブの表示", "New tab view")))
             .child(hint(crate::tr!(
                 "沿用目前分頁的檢視方式，或讓每個新分頁使用指定的版面。",
