@@ -19,6 +19,7 @@ use windows::{
 pub(crate) mod host;
 pub(crate) mod menu;
 mod redirect;
+pub(crate) mod shell_window;
 pub(crate) mod reg;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,8 +60,19 @@ pub struct Request {
     pub settings: bool,
 }
 pub type Receipt = mpsc::SyncSender<bool>;
+// The UI acknowledges the listing first. The watcher then decides whether it
+// still owns the Explorer window before allowing AlderFlow to take focus.
+pub struct Handoff {
+    pub ready: Receipt,
+    pub done: async_channel::Receiver<()>,
+}
+pub(super) struct Forwarded {
+    pub loaded: bool,
+    pub done: async_channel::Sender<()>,
+}
 pub enum Event {
-    Open(Request, Option<Receipt>),
+    Open(Request, Option<Handoff>),
+    ShellSelect(u64, PathBuf),
     Reload,
     Exit,
     Warning(String),
@@ -264,6 +276,7 @@ pub fn run() -> Result<(), String> {
     };
     if let Some((guard, rx)) = host::connect(first)? {
         crate::ui::run(rx);
+        shell_window::shutdown();
         drop(guard);
     }
     Ok(())

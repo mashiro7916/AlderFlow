@@ -173,6 +173,8 @@ pub(crate) enum Work {
     Batch(Vec<Change>),
 }
 struct Browser {
+    shell: crate::integration::shell_window::Binding,
+    route_generation: u64,
     integration: crate::integration::Options,
     integration_notice: String,
     prefs: Preferences,
@@ -285,7 +287,10 @@ impl Browser {
             })
             .unwrap_or(true)
         });
+        cx.observe_self(|this, _| this.sync_shell_location()).detach();
         let mut this = Self {
+            shell: crate::integration::shell_window::Binding::new(integration_ui::window_id(win)),
+            route_generation: 0,
             integration: crate::integration::Options::default(),
             integration_notice: String::new(),
             prefs: s.prefs.clone(),

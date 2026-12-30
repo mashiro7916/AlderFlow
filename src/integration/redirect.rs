@@ -17,7 +17,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM, WPARAM},
+        Foundation::{CloseHandle, E_NOINTERFACE, HWND, LPARAM, WAIT_FAILED, WPARAM},
         System::{
             Com::{
                 CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -25,34 +25,79 @@ use windows::{
             },
             SystemInformation::GetSystemWindowsDirectoryW,
             Threading::{
-                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                 QueryFullProcessImageNameW,
             },
             Variant::VARIANT,
         },
         UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, IsWindowEnabled, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1,
                 VK_XBUTTON2,
             },
             Shell::{
-                Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2,
+                Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2, IWebBrowserApp,
                 ShellWindows,
             },
             WindowsAndMessaging::{
                 DispatchMessageW, EnumWindows, FindWindowExW, GA_ROOT, GUITHREADINFO, GetAncestor,
                 GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetLastActivePopup,
                 GetWindowThreadProcessId, IsChild, IsIconic, IsWindowVisible, MSG, PM_REMOVE,
-                PeekMessageW, PostMessageW, TranslateMessage, WM_CLOSE, WM_QUIT,
+                IsWindow, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
+                PostThreadMessageW, TranslateMessage, WM_APP, WM_CLOSE, WM_QUIT,
+                CHILDID_SELF, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
+                MWMO_INPUTAVAILABLE, OBJID_WINDOW, QS_ALLINPUT, WINEVENT_OUTOFCONTEXT,
+                WINEVENT_SKIPOWNPROCESS,
             },
         },
     },
     core::{BOOL, Interface, PCWSTR, PWSTR, w},
 };
 
-const POLL: Duration = Duration::from_millis(200);
+const RESCAN: u32 = WM_APP + 1;
+const SWEEP: Duration = Duration::from_millis(200);
+const SETTLE: Duration = Duration::from_millis(45);
 const MAX_AGE: Duration = Duration::from_secs(2);
 const SELECTION_GRACE: Duration = Duration::from_millis(400);
+
+// Out-of-context notifications run on this worker's thread. Do not enter COM
+// or act on an event HWND here. Only a fresh enumeration can admit a frame.
+unsafe extern "system" fn window_event(
+    _: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32,
+) {
+    if event != EVENT_SYSTEM_FOREGROUND
+        && (object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32)
+    {
+        return;
+    }
+    let mut name = [0u16; 32];
+    unsafe {
+        let len = GetClassNameW(hwnd, &mut name) as usize;
+        if name[..len].iter().copied().eq("CabinetWClass".encode_utf16()) {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), RESCAN, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+struct Hook(HWINEVENTHOOK);
+
+impl Hook {
+    fn subscribe(event: u32) -> Self {
+        Self(unsafe {
+            SetWinEventHook(event, event, None, Some(window_event), 0, 0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+        })
+    }
+}
+
+impl Drop for Hook {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe { let _ = UnhookWinEvent(self.0); }
+        }
+    }
+}
 
 struct Apartment;
 
@@ -64,7 +109,7 @@ impl Drop for Apartment {
 
 pub fn watch(
     stop: Arc<AtomicBool>,
-    forward: impl Fn(PathBuf, Option<PathBuf>) -> bool,
+    forward: impl Fn(PathBuf, Option<PathBuf>) -> Option<super::Forwarded>,
 ) -> Result<(), String> {
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -74,8 +119,11 @@ pub fn watch(
         .map_err(|err| err.to_string())?;
     let _apartment = Apartment;
 
-    // Include hidden frames and windows awaiting COM registration. Never
-    // forget a handle in this session, even if a later enumeration misses it.
+    let _hooks = [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND]
+        .map(Hook::subscribe);
+
+    // Include hidden frames and windows awaiting COM registration. A missed
+    // enumeration must never make an existing Explorer window eligible again.
     unsafe extern "system" fn remember(hwnd: HWND, param: LPARAM) -> BOOL {
         // EnumWindows invokes this synchronously on the calling thread.
         let seen = unsafe { &mut *(param.0 as *mut HashSet<isize>) };
@@ -92,11 +140,18 @@ pub fn watch(
     .map_err(|err| err.to_string())?;
 
     let mut pending = Vec::new();
+    let mut sweep = Instant::now();
+    let mut probe = sweep;
+    let mut prune = sweep + Duration::from_secs(30);
     while !stop.load(Ordering::Acquire) {
         let mut msg = MSG::default();
         while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
             if msg.message == WM_QUIT || stop.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            if msg.hwnd.is_invalid() && msg.message == RESCAN {
+                sweep = Instant::now();
+                continue;
             }
             unsafe {
                 let _ = TranslateMessage(&msg);
@@ -104,24 +159,42 @@ pub fn watch(
             }
         }
 
-        // Idle polling uses only class-filtered Win32 lookups. No folder
-        // contents, selections, or COM objects are read for old windows.
-        let mut after = None;
-        while let Ok(frame) =
-            unsafe { FindWindowExW(None, after, w!("CabinetWClass"), PCWSTR::null()) }
-        {
-            after = Some(frame);
-            if seen.insert(frame.0 as isize) {
-                pending.push(Candidate {
-                    frame,
-                    created: Instant::now(),
-                    activated: false,
-                    previous: None,
-                });
-            }
+        // The bounded sweep covers missed notifications or unavailable hooks.
+        // Intervening WinEvents must not collapse the two stability samples.
+        let now = Instant::now();
+        if now >= prune {
+            seen.retain(|&raw| unsafe { IsWindow(Some(HWND(raw as _))).as_bool() });
+            prune = now + Duration::from_secs(30);
         }
-        pending.retain_mut(|candidate| candidate.poll(&stop, &forward));
-        thread::sleep(POLL);
+        if now >= sweep {
+            let mut after = None;
+            while let Ok(frame) =
+                unsafe { FindWindowExW(None, after, w!("CabinetWClass"), PCWSTR::null()) }
+            {
+                after = Some(frame);
+                if seen.insert(frame.0 as isize) {
+                    pending.push(Candidate {
+                        frame,
+                        created: Instant::now(),
+                        activated: false,
+                        previous: None,
+                    });
+                }
+            }
+            sweep = now + SWEEP;
+        }
+        if !pending.is_empty() && now >= probe {
+            pending.retain_mut(|candidate| candidate.poll(&stop, &forward));
+            probe = Instant::now() + SETTLE;
+        }
+        let deadline = if pending.is_empty() { sweep } else { sweep.min(probe) };
+        let timeout = deadline.saturating_duration_since(Instant::now()).as_millis().max(1) as u32;
+        let wait = unsafe {
+            MsgWaitForMultipleObjectsEx(None, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        };
+        if wait == WAIT_FAILED {
+            thread::sleep(Duration::from_millis(timeout.into()));
+        }
     }
     Ok(())
 }
@@ -146,7 +219,7 @@ impl Candidate {
     fn poll(
         &mut self,
         stop: &AtomicBool,
-        forward: &impl Fn(PathBuf, Option<PathBuf>) -> bool,
+        forward: &impl Fn(PathBuf, Option<PathBuf>) -> Option<super::Forwarded>,
     ) -> bool {
         if stop.load(Ordering::Acquire) || self.created.elapsed() >= MAX_AGE {
             return false;
@@ -184,13 +257,18 @@ impl Candidate {
                 && foreground_tab(self.frame) == Some(view.tab)
         };
         if unchanged()
-            && forward(view.folder.clone(), view.selected.clone())
-            && unchanged()
-            && snapshot(self.frame).as_ref() == Some(&view)
-            && unchanged()
+            && let Some(reply) = forward(view.folder.clone(), view.selected.clone())
         {
-            // A declined/timed-out request or a changed window stays open.
-            let _ = unsafe { PostMessageW(Some(self.frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            // Keep the original open on a timeout, interaction or selection
+            // change. Release the UI's activation gate only after this decision.
+            if reply.loaded
+                && unchanged()
+                && snapshot(self.frame).as_ref() == Some(&view)
+                && unchanged()
+            {
+                let _ = unsafe { PostMessageW(Some(self.frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+            let _ = reply.done.try_send(());
         }
         false
     }
@@ -289,9 +367,17 @@ fn snapshot(frame: HWND) -> Option<View> {
         let count = windows.Count().ok()?;
         let mut found = None;
         for i in 0..count {
-            let browser: IWebBrowser2 = windows.Item(&VARIANT::from(i)).ok()?.cast().ok()?;
-            let hwnd = HWND(browser.HWND().ok()?.0 as *mut _);
+            let entry = windows.Item(&VARIANT::from(i)).ok()?;
+            // AlderFlow and other registered browsers may only implement
+            // IWebBrowserApp. Require the full Explorer interface on a match.
+            let app = match entry.cast::<IWebBrowserApp>() {
+                Ok(app) => app,
+                Err(e) if e.code() == E_NOINTERFACE => continue,
+                Err(_) => return None,
+            };
+            let hwnd = HWND(app.HWND().ok()?.0 as *mut _);
             if hwnd == frame || GetAncestor(hwnd, GA_ROOT) == frame {
+                let browser = app.cast::<IWebBrowser2>().ok()?;
                 if found.is_some() || browser.Busy().ok()?.as_bool() {
                     return None;
                 }
