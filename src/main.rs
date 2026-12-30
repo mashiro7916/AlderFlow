@@ -13,7 +13,8 @@ mod update;
 mod video_decode;
 
 fn main() {
+    let startup = integration::timing::process_entry();
     if !update::handle_startup() {
-        integration::main_entry();
+        integration::main_entry(startup);
     }
 }

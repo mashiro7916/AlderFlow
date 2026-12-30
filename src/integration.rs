@@ -55,7 +55,7 @@ impl Options {
 
 #[derive(Clone, Default)]
 pub struct Request {
-    // Assigned by the receiving process and never serialized over WM_COPYDATA.
+    // Sender and receiver each use a local trace. Neither is part of WM_COPYDATA.
     pub trace: Option<timing::Trace>,
     pub dir: Option<PathBuf>,
     pub item: Option<PathBuf>,
@@ -228,13 +228,19 @@ fn setup_options(args: &[OsString]) -> Result<Options, String> {
     })
 }
 
-pub fn run() -> Result<(), String> {
+fn run(startup: Option<timing::Trace>) -> Result<(), String> {
+    if let Some(trace) = startup {
+        trace.mark("startup_ready");
+    }
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let verb = args.first().and_then(|s| s.to_str()).unwrap_or("");
     if crate::storage::portable() && matches!(verb, "--restore" | "--enable-all" | "--background" | "--settings" | "--setup-apply") {
         return Err("攜帶版不修改 Windows 設定。需要系統整合時請使用安裝版。".into());
     }
     crate::storage::prepare()?;
+    if let Some(trace) = startup {
+        trace.mark("profile_ready");
+    }
     if verb == "--setup-apply" {
         if !crate::storage::installed() || crate::storage::portable() {
             return Err("只有安裝版能套用安裝精靈的 Windows 整合設定。".into());
@@ -276,19 +282,29 @@ pub fn run() -> Result<(), String> {
     } else if verb == "--settings" {
         Some(Request { settings: true, ..Default::default() })
     } else {
-        Some(request(&args)?)
+        let mut req = request(&args)?;
+        req.trace = startup;
+        if let Some(trace) = startup {
+            trace.note("request_ready", format!("item={}", req.item.is_some()));
+        }
+        Some(req)
     };
     if let Some((guard, rx)) = host::connect(first)? {
         crate::ui::run(rx);
         shell_window::shutdown();
         drop(guard);
-        timing::shutdown();
     }
     Ok(())
 }
 
-pub fn main_entry() {
-    if let Err(e) = run() {
+pub fn main_entry(startup: Option<timing::Trace>) {
+    let result = run(startup);
+    if result.is_err() && let Some(trace) = startup {
+        trace.mark("startup_failed");
+    }
+    // Short-lived IPC senders must drain their log queue too.
+    timing::shutdown();
+    if let Err(e) = result {
         // A noninteractive caller receives an exit code and the backend's error text.
         if std::env::args_os()
             .nth(1)

@@ -20,16 +20,16 @@ use windows::{
     Win32::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND},
         System::{
-            Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+            Com::{CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
                 CoTaskMemFree, CoUninitialize, IDispatch},
             Variant::{InitVariantFromBuffer, VARIANT},
         },
         UI::{
             Shell::{
                 Common::ITEMIDLIST, ILCombine, ILFindLastID, ILFree, ILGetSize, ILIsParent,
-                IShellWindows, SHGetNameFromIDList, SHParseDisplayName, SIGDN_FILESYSPATH,
+                IShellWindows, SHGetDesktopFolder, SHGetNameFromIDList, SHParseDisplayName, SIGDN_FILESYSPATH,
                 SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT, SWC_BROWSER, SWC_EXPLORER,
-                ShellWindows,
+                SWFO_NEEDDISPATCH, ShellWindows,
             },
             WindowsAndMessaging::GetWindowThreadProcessId,
         },
@@ -39,6 +39,15 @@ use windows::{
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static WORKER: OnceLock<Option<mpsc::Sender<Change>>> = OnceLock::new();
+
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b
+        || a.components()
+            .map(|p| p.as_os_str())
+            .zip(b.components().map(|p| p.as_os_str()))
+            .all(|(x, y)| x.eq_ignore_ascii_case(y))
+            && a.components().count() == b.components().count()
+}
 
 struct Target {
     id: u64,
@@ -114,7 +123,7 @@ impl Target {
             trace.mark("select_missing_parent");
             return Err(E_INVALIDARG.into());
         };
-        if !parent.as_os_str().eq_ignore_ascii_case(self.folder.as_os_str()) {
+        if !same_folder(parent, &self.folder) {
             trace.mark("select_parent_mismatch");
             return Err(E_INVALIDARG.into());
         }
@@ -188,6 +197,16 @@ impl Binding {
         }
     }
 
+    // A default folder verb can be the first half of a Shell selection.
+    // Even when the tab is already active, that caller may be waiting for a
+    // new WindowRegistered notification. A cached path alone cannot satisfy it.
+    pub(crate) fn external_open(&mut self, folder: &Path, trace: Trace) {
+        if self.current.as_ref().is_some_and(|old| same_folder(&old.folder, folder)) {
+            trace.mark("renew_registration");
+            self.withdraw();
+        }
+    }
+
     fn withdraw(&mut self) {
         if let Some(target) = self.current.take() {
             target.live.store(false, Ordering::Release);
@@ -207,8 +226,8 @@ impl Drop for Binding {
 struct Registration {
     id: u64,
     windows: IShellWindows,
-    cookies: Vec<i32>,
-    // Keep the implementation alive until every cookie has been revoked.
+    cookie: Option<i32>,
+    // Keep the implementation alive through Revoke.
     _dispatch: IDispatch,
 }
 
@@ -230,6 +249,37 @@ fn registration_call<T>(
     result
 }
 
+// Match the desktop folder parsing used by Windows "show in folder" callers.
+// Keep the ordinary display-name parser as a fallback for special paths.
+fn folder_location(folder: &Path, trace: Trace) -> Result<(Box<[u8]>, VARIANT)> {
+    unsafe {
+        let mut pidl = std::ptr::null_mut();
+        let directory = folder.join("");
+        let desktop = SHGetDesktopFolder().and_then(|desktop| {
+            desktop.ParseDisplayName(
+                HWND::default(), None, &HSTRING::from(directory.as_os_str()),
+                None, &mut pidl, std::ptr::null_mut(),
+            )
+        });
+        if desktop.is_err() || pidl.is_null() {
+            if !pidl.is_null() {
+                CoTaskMemFree(Some(pidl.cast()));
+                pidl = std::ptr::null_mut();
+            }
+            trace.mark("parse_fallback");
+            SHParseDisplayName(&HSTRING::from(folder.as_os_str()), None, &mut pidl, 0, None)?;
+        }
+        if pidl.is_null() {
+            return Err(E_FAIL.into());
+        }
+        let size = ILGetSize(Some(pidl));
+        let bytes = Box::<[u8]>::from(std::slice::from_raw_parts(pidl.cast::<u8>(), size as usize));
+        CoTaskMemFree(Some(pidl.cast()));
+        let location = InitVariantFromBuffer(bytes.as_ptr().cast(), size)?;
+        Ok((bytes, location))
+    }
+}
+
 impl Registration {
     fn open(target: &Arc<Target>, trace: Trace) -> Result<Self> {
         unsafe {
@@ -239,23 +289,12 @@ impl Registration {
                 trace.mark("invalid_target");
                 return Err(E_FAIL.into());
             }
-            let mut pidl = std::ptr::null_mut();
             trace.mark("parse_start");
-            SHParseDisplayName(&HSTRING::from(target.folder.as_os_str()), None, &mut pidl, 0, None)
-                .inspect_err(|e| trace.note("parse_failed", format!("hr=0x{:08X}", e.code().0)))?;
-            if pidl.is_null() {
-                trace.mark("parse_empty");
-                return Err(E_FAIL.into());
-            }
-            trace.mark("parse_done");
-            let size = ILGetSize(Some(pidl));
-            let bytes = std::slice::from_raw_parts(pidl.cast::<u8>(), size as usize);
-            let location = InitVariantFromBuffer(bytes.as_ptr().cast(), size);
-            let _ = target.pidl.set(Box::from(bytes));
-            CoTaskMemFree(Some(pidl.cast()));
-            let location = location.inspect_err(|e| {
-                trace.note("location_failed", format!("hr=0x{:08X}", e.code().0));
+            let (bytes, location) = folder_location(&target.folder, trace).inspect_err(|e| {
+                trace.note("parse_failed", format!("hr=0x{:08X}", e.code().0));
             })?;
+            let _ = target.pidl.set(bytes);
+            trace.mark("parse_done");
             if !target.live() {
                 trace.mark("target_inactive");
                 return Err(E_FAIL.into());
@@ -263,42 +302,64 @@ impl Registration {
             trace.mark("shell_create_start");
             let mut registration = Self {
                 id: target.id,
-                windows: CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).inspect_err(|e| {
+                windows: CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).inspect_err(|e| {
                     trace.note("shell_create_failed", format!("hr=0x{:08X}", e.code().0));
                 })?,
-                cookies: Vec::new(),
+                cookie: None,
                 _dispatch: com::dispatch(target.clone()),
             };
             trace.mark("shell_ready");
             let shell = &registration.windows;
             let root = VARIANT::default();
-            // Different Shell callers search for folder and browser windows
-            // separately. Pair every pending registration with Register or Revoke.
-            for (class, label) in [(SWC_EXPLORER, "explorer"), (SWC_BROWSER, "browser")] {
+            // FindWindowSW looks for SWC_BROWSER when selecting a file.
+            // RegisterPending attaches the folder *before* the notification.
+            // Never advertise an unpaired registration, or leave a pending
+            // cookie behind for Windows to wait on.
+            for (class, label) in [(SWC_BROWSER, "browser"), (SWC_EXPLORER, "explorer")] {
                 if !target.live() {
-                    trace.mark("target_inactive");
-                    break;
+                    return Err(E_FAIL.into());
                 }
-                let pending = registration_call(trace, "register_pending", label, || {
+                let Ok(pending) = registration_call(trace, "register_pending", label, || {
                     shell.RegisterPending(tid as i32, &location, &root, class)
-                }).ok();
-                let cookie = registration_call(trace, "register", label, || {
+                }) else { continue };
+                let registered = registration_call(trace, "register", label, || {
                     shell.Register(&registration._dispatch, target.window as i32, class)
                 });
-                if let Some(pending) = pending
-                    && cookie.as_ref().ok().copied() != Some(pending)
-                {
+                if registered.as_ref().ok().copied() != Some(pending) {
                     let _ = registration_call(trace, "revoke_pending", label, || shell.Revoke(pending));
+                    if let Ok(orphan) = registered {
+                        trace.note("cookie_mismatch", format!("class={label}"));
+                        let _ = registration_call(trace, "revoke_unpaired", label, || shell.Revoke(orphan));
+                    }
+                    continue;
                 }
-                let Ok(cookie) = cookie else { continue };
-                if !registration.cookies.contains(&cookie) {
-                    registration.cookies.push(cookie);
-                }
-                let _ = registration_call(trace, "on_navigate", label, || {
-                    shell.OnNavigate(cookie, &location)
+                registration.cookie = Some(pending);
+                let navigation = registration_call(trace, "on_navigate", label, || {
+                    shell.OnNavigate(pending, &location)
                 });
+                let mut found = 0;
+                let lookup = shell.FindWindowSW(&location, &root, class, &mut found, SWFO_NEEDDISPATCH);
+                let ours = found == target.window as i32;
+                match &lookup {
+                    Ok(_) => trace.note("lookup_window", format!(
+                        "class={label} dispatch=true own_window={ours}"
+                    )),
+                    Err(e) => trace.note("lookup_window", format!(
+                        "class={label} dispatch=false hr=0x{:08X}", e.code().0
+                    )),
+                }
+                // A second file manager can own the first matching view.
+                // Do not revoke another window or replace a valid browser
+                // registration solely because the Shell chose a different one.
+                if navigation.is_err() && lookup.is_err() {
+                    let _ = registration_call(trace, "revoke_failed", label, || shell.Revoke(pending));
+                    registration.cookie = None;
+                    continue;
+                }
+                trace.note("paired", format!("class={label}"));
+                break;
             }
-            if registration.cookies.is_empty() || !target.live() {
+            if registration.cookie.is_none() || !target.live() {
                 return Err(E_FAIL.into());
             }
             Ok(registration)
@@ -308,7 +369,7 @@ impl Registration {
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        for cookie in self.cookies.drain(..) {
+        if let Some(cookie) = self.cookie.take() {
             unsafe { let _ = self.windows.Revoke(cookie); }
         }
     }
@@ -344,9 +405,8 @@ fn start_worker(first: Trace) -> Option<mpsc::Sender<Change>> {
                         }
                         match Registration::open(&target, trace) {
                             Ok(view) => {
-                                let count = view.cookies.len();
                                 views.insert(target.window, view);
-                                trace.note("register_done", format!("ok=true cookies={count}"));
+                                trace.note("register_done", "ok=true cookies=1".into());
                             }
                             Err(e) => trace.note(
                                 "register_done",

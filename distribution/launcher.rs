@@ -6,6 +6,7 @@ use std::{
     env, fs, io,
     path::Path,
     process::{self, Command},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn welcome(root: &Path) -> Result<bool, String> {
@@ -39,7 +40,7 @@ fn welcome(root: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-fn run() -> Result<i32, String> {
+fn run(entry: Instant, unix_ms: u128) -> Result<i32, String> {
     let exe = env::current_exe().map_err(|e| format!("無法取得啟動器位置。\n{e}"))?;
     let root = exe.parent().ok_or("無法取得 AlderFlow 所在資料夾。")?;
     let app = root.join("app");
@@ -52,6 +53,7 @@ fn run() -> Result<i32, String> {
     if !runtime::ensure_runtime() {
         return Ok(1);
     }
+    let runtime_ready = entry.elapsed().as_millis();
     let args: Vec<_> = env::args_os().skip(1).collect();
     let portable = app.join("portable.flag").try_exists()
         .map_err(|e| format!("無法判斷 AlderFlow 的執行模式。\n{e}"))?;
@@ -60,7 +62,19 @@ fn run() -> Result<i32, String> {
     }
     let wait = args.first().is_some_and(|arg| arg == "--restore" || arg == "--enable-all");
     // Inherit the caller's working directory so relative navigation stays intact.
-    let mut child = Command::new(&program).args(&args).spawn()
+    let mut command = Command::new(&program);
+    command.args(&args);
+    if args.first().is_some_and(|a| match a.to_str() {
+        Some("--open" | "--select" | "--shortcut") => true,
+        Some(arg) => !arg.starts_with("--"),
+        None => true,
+    }) {
+        // No log I/O in the launcher. The child owns the profile and log.
+        command.env("ALDERFLOW_LAUNCH_TIMING_V1", format!(
+            "{}:{unix_ms}:{runtime_ready}:{}", process::id(), entry.elapsed().as_millis()
+        ));
+    }
+    let mut child = command.spawn()
         .map_err(|e| format!("無法啟動 AlderFlow。\n{}\n{e}", program.display()))?;
     if wait {
         return child.wait().map(|s| s.code().unwrap_or(1))
@@ -70,7 +84,9 @@ fn run() -> Result<i32, String> {
 }
 
 fn main() {
-    match run() {
+    let entry = Instant::now();
+    let unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    match run(entry, unix_ms) {
         Ok(code) => process::exit(code),
         Err(message) => {
             runtime::error(&message);

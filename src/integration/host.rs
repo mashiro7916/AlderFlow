@@ -13,7 +13,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -94,7 +94,14 @@ fn same_exe(hwnd: HWND) -> Option<u32> {
     }
 }
 fn deliver(window: HWND, request: &Request) -> Result<(), String> {
+    let trace = request.trace;
+    if let Some(trace) = trace {
+        trace.mark("validate_receiver");
+    }
     let pid = same_exe(window).ok_or(crate::tr!("無法識別已開啟的 AlderFlow 視窗。", "既存の AlderFlow ウィンドウを識別できません。", "Cannot identify the open AlderFlow window."))?;
+    if let Some(trace) = trace {
+        trace.note("receiver_ready", format!("receiver_pid={pid}"));
+    }
     unsafe {
         let sender = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -119,6 +126,10 @@ fn deliver(window: HWND, request: &Request) -> Result<(), String> {
             lpData: packet.as_ptr() as _,
         };
         let mut accepted = 0;
+        if let Some(trace) = trace {
+            trace.mark("ipc_send");
+        }
+        let sending = Instant::now();
         let sent = SendMessageTimeoutW(
             window,
             WM_COPYDATA,
@@ -128,7 +139,13 @@ fn deliver(window: HWND, request: &Request) -> Result<(), String> {
             3000,
             Some(&mut accepted),
         );
+        let call_ms = sending.elapsed().as_secs_f64() * 1000.0;
         let _ = DestroyWindow(sender);
+        if let Some(trace) = trace {
+            trace.note("ipc_return", format!(
+                "sent={} accepted={} call_ms={call_ms:.3}", sent.0 != 0, accepted == 1,
+            ));
+        }
         if sent.0 == 0 || accepted != 1 {
             return Err(crate::tr!("AlderFlow 未回應，請稍後再試。", "AlderFlow が応答しません。後でもう一度お試しください。", "AlderFlow is not responding. Try again later.").into());
         }
@@ -155,10 +172,13 @@ impl Drop for Guard {
     }
 }
 
-fn send_location(mut req: Request, source: &'static str) -> bool {
+fn send_location(mut req: Request, source: &'static str, sender_pid: u32, entry: Instant) -> bool {
     if req.dir.is_some() {
         let trace = super::timing::Trace::start("open");
-        trace.note("received", format!("source={source} item={}", req.item.is_some()));
+        trace.note("received", format!(
+            "source={source} item={} sender_pid={sender_pid} decode_ms={:.3}",
+            req.item.is_some(), entry.elapsed().as_secs_f64() * 1000.0,
+        ));
         req.trace = Some(trace);
     }
     let trace = req.trace;
@@ -172,14 +192,21 @@ fn send_location(mut req: Request, source: &'static str) -> bool {
 pub fn connect(
     first: Option<Request>,
 ) -> Result<Option<(Guard, async_channel::Receiver<Event>)>, String> {
+    let trace = first.as_ref().and_then(|req| req.trace);
+    if let Some(trace) = trace {
+        trace.mark("lookup_instance");
+    }
     let name = HSTRING::from(format!("Local\\{}", instance()));
     let lock = unsafe { CreateMutexW(None, false, &name) }.map_err(|e| e.to_string())?;
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
             let _ = CloseHandle(lock);
         }
-        for _ in 0..80 {
+        for attempt in 0..80 {
             if let Some(previous) = other() {
+                if let Some(trace) = trace {
+                    trace.note("instance_found", format!("attempts={}", attempt + 1));
+                }
                 if let Some(req) = first.as_ref() {
                     deliver(previous, req)?;
                 } else {
@@ -189,12 +216,18 @@ pub fn connect(
             }
             thread::sleep(Duration::from_millis(25));
         }
+        if let Some(trace) = trace {
+            trace.mark("instance_unavailable");
+        }
         return Err(crate::tr!("另一個 AlderFlow 正在啟動或關閉，請稍後再試。", "別の AlderFlow が起動中または終了中です。後でもう一度お試しください。", "Another AlderFlow instance is starting or closing. Try again later.").into());
     }
     let (tx, rx) = async_channel::bounded(128);
     let _ = SEND.set(tx);
     if let Some(req) = first {
-        send_location(req, "launch");
+        if let Some(trace) = trace {
+            trace.mark("primary_instance");
+        }
+        send_location(req, "launch", std::process::id(), Instant::now());
     }
     let (ready, done) = mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
@@ -278,18 +311,23 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         match msg {
             WM_COPYDATA if l.0 != 0 && w.0 != 0 => {
                 // Windows marshals WM_COPYDATA before invoking this procedure.
+                let entry = Instant::now();
                 let data = &*(l.0 as *const COPYDATASTRUCT);
                 if data.dwData != TOKEN
                     || data.lpData.is_null()
                     || data.cbData == 0
                     || data.cbData > 768 * 1024
-                    || same_exe(HWND(w.0 as _)).is_none()
                 {
                     return LRESULT(0);
                 }
+                // Link the two processes without trusting any ID in the packet.
+                let Some(sender_pid) = same_exe(HWND(w.0 as _)) else {
+                    return LRESULT(0);
+                };
                 let bytes =
                     std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
-                let ok = Request::unpack(bytes).is_some_and(|r| send_location(r, "ipc"));
+                let ok = Request::unpack(bytes)
+                    .is_some_and(|r| send_location(r, "ipc", sender_pid, entry));
                 return LRESULT(ok as isize);
             }
             WM_HOTKEY if w.0 == KEY as usize => {

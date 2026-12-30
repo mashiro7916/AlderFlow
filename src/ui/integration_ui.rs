@@ -1,4 +1,5 @@
 use super::*;
+use crate::integration::shell_window::same_folder;
 use crate::integration::{Event, Options, Request, host, reg, timing::Trace};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::time::Duration;
@@ -299,15 +300,6 @@ impl Browser {
         cx.notify();
     }
 }
-fn same_folder(a: &Path, b: &Path) -> bool {
-    a == b
-        || a.components()
-            .map(|p| p.as_os_str())
-            .zip(b.components().map(|p| p.as_os_str()))
-            .all(|(x, y)| x.eq_ignore_ascii_case(y))
-            && a.components().count() == b.components().count()
-}
-
 fn windows_in_order(cx: &App) -> Vec<WindowHandle<Browser>> {
     let mut list = cx.window_stack().unwrap_or_default();
     for handle in cx.windows() {
@@ -515,6 +507,10 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                             let routed = target.update(app, |this, w, cx| {
                                 if chosen.is_none() {
                                     this.shell.configure(&options);
+                                } else if !quiet && req.item.is_none() && req.right.is_none()
+                                    && let (Some(dir), Some(trace)) = (req.dir.as_deref(), trace)
+                                {
+                                    this.shell.external_open(dir, trace);
                                 }
                                 this.receive_path(&req, options.select, ready, w, cx);
                                 this.sync_shell_location();
