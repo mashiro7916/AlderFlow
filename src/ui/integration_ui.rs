@@ -1,5 +1,5 @@
 use super::*;
-use crate::integration::{Event, Options, Request, host, reg};
+use crate::integration::{Event, Options, Request, host, reg, timing::Trace};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::time::Duration;
 
@@ -28,6 +28,34 @@ pub(super) fn window_id(w: &Window) -> isize {
     }
 }
 
+fn window_state(w: &Window, trace: Trace, stage: &'static str) {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+    let hwnd = HWND(window_id(w) as _);
+    if hwnd.is_invalid() {
+        trace.note(stage, "available=false".into());
+        return;
+    }
+    unsafe {
+        trace.note(stage, format!(
+            "visible={} minimized={} foreground={}",
+            IsWindowVisible(hwnd).as_bool(), IsIconic(hwnd).as_bool(), GetForegroundWindow() == hwnd,
+        ));
+    }
+}
+
+fn activate_location(w: &mut Window, cx: &mut Cx, trace: Option<Trace>) {
+    if let Some(trace) = trace {
+        trace.mark("activate_start");
+    }
+    activate_window(w);
+    if let Some(trace) = trace {
+        window_state(w, trace, "window_state");
+        // GPUI's next frame is an observable milestone, not a claim about
+        // when the compositor presented the selected item to the monitor.
+        cx.on_next_frame(w, move |_, w, _| window_state(w, trace, "next_frame"));
+    }
+}
+
 impl Browser {
     pub(super) fn sync_shell_location(&mut self) {
         let tab = self.panels[self.active].tab();
@@ -44,6 +72,7 @@ impl Browser {
         &mut self,
         token: u64,
         path: &Path,
+        trace: Trace,
         select: bool,
         w: &mut Window,
         cx: &mut Cx,
@@ -56,12 +85,13 @@ impl Browser {
             return false;
         }
         let request = Request {
+            trace: Some(trace),
             dir: Some(self.tab().path.clone()),
             item: Some(path.to_owned()),
             ..Default::default()
         };
         self.receive_path(&request, select, None, w, cx);
-        activate_window(w);
+        activate_location(w, cx, Some(trace));
         true
     }
 
@@ -207,6 +237,12 @@ impl Browser {
             None
         };
         let item = r.item.as_deref().filter(|_| show_item);
+        if let Some(trace) = r.trace {
+            trace.note("route", format!(
+                "existing_tab={} requested_item={} select={}",
+                matched.is_some(), r.item.is_some(), item.is_some(),
+            ));
+        }
         let mut pending = true;
         if let Some((pane, idx)) = matched {
             let switched = self.active != pane || self.panels[pane].at != idx;
@@ -219,6 +255,9 @@ impl Browser {
             let failed = tab.error.is_some();
             tab.clear();
             let found = item.is_some_and(|path| tab.reveal(path, width));
+            if let Some(trace) = r.trace {
+                trace.note("lookup", format!("found={found} busy={busy} switched={switched}"));
+            }
             pending = !found && (item.is_some() || busy || failed || switched);
             // A repeated click on a visible file should neither cancel a scan
             // nor wait for disk space, sorting, or a second directory listing.
@@ -243,8 +282,18 @@ impl Browser {
             let width = self.pane_width(f32::from(w.viewport_size().width));
             self.tab_mut().reveal_program = item.map(|path| (path.to_owned(), width));
             self.tab_mut().handoff = ready;
-        } else if let Some(reply) = ready {
-            let _ = reply.send(true);
+            self.tab_mut().location_trace = r.trace;
+            if let Some(trace) = r.trace {
+                trace.mark("listing_wait");
+            }
+        } else {
+            if let Some(trace) = r.trace {
+                let outcome = if item.is_some() { "selected" } else { "folder" };
+                trace.note("selection_done", format!("source=cache outcome={outcome}"));
+            }
+            if let Some(reply) = ready {
+                let _ = reply.send(true);
+            }
         }
         self.sync_shell_location();
         cx.notify();
@@ -379,18 +428,31 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 break;
                             }
                         }
-                        Event::ShellSelect(token, path) => {
+                        Event::ShellSelect(token, path, trace) => {
+                            trace.mark("ui_received");
+                            let mut handled = false;
                             for h in app.update(|cx| windows_in_order(cx)) {
                                 if h.update(app, |this, w, cx| {
-                                    this.shell_select(token, &path, options.select, w, cx)
+                                    this.shell_select(token, &path, trace, options.select, w, cx)
                                 }).unwrap_or(false) {
+                                    handled = true;
                                     break;
                                 }
                             }
+                            if !handled {
+                                trace.mark("view_unavailable");
+                            }
                         }
                         Event::Open(req, receipt) => {
+                            let trace = req.trace;
+                            if let Some(trace) = trace {
+                                trace.mark("ui_received");
+                            }
                             let quiet = receipt.is_some();
                             if quiet && !options.redirect {
+                                if let Some(trace) = trace {
+                                    trace.mark("redirect_disabled");
+                                }
                                 continue;
                             }
                             let handles = app.update(|cx| windows_in_order(cx));
@@ -419,6 +481,9 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                     }
                                 }
                             }
+                            if let Some(trace) = trace {
+                                trace.mark(if chosen.is_some() { "reuse_window" } else { "create_window" });
+                            }
                             let target = if let Some(h) = chosen {
                                 h
                             } else {
@@ -428,6 +493,9 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 match opening.await {
                                     Ok(window) => window,
                                     Err(e) => {
+                                        if let Some(trace) = trace {
+                                            trace.mark("create_failed");
+                                        }
                                         crate::integration::alert(&crate::tf!(
                                             "無法開啟 AlderFlow 視窗\n{e}",
                                             "AlderFlow ウィンドウを開けません\n{e}",
@@ -451,10 +519,15 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 this.receive_path(&req, options.select, ready, w, cx);
                                 this.sync_shell_location();
                                 if !quiet {
-                                    activate_window(w);
+                                    activate_location(w, cx, trace);
+                                } else if let Some(trace) = trace {
+                                    trace.mark("gate_wait");
                                 }
                                 (this.route_generation, this.tab().id)
                             });
+                            if routed.is_err() && let Some(trace) = trace {
+                                trace.mark("route_failed");
+                            }
                             if let Some(done) = done
                                 && let Ok((generation, tab)) = routed
                             {
@@ -466,23 +539,35 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                     let mut decision = pin!(done.recv());
                                     let mut timeout = pin!(cx.background_executor()
                                         .timer(Duration::from_millis(1500)));
-                                    poll_fn(|task| {
-                                        if decision.as_mut().poll(task).is_ready() {
-                                            std::task::Poll::Ready(())
+                                    let gate = poll_fn(|task| {
+                                        if let std::task::Poll::Ready(result) = decision.as_mut().poll(task) {
+                                            std::task::Poll::Ready(if result.is_ok() {
+                                                "gate_released"
+                                            } else {
+                                                "gate_disconnected"
+                                            })
                                         } else {
-                                            timeout.as_mut().poll(task)
+                                            timeout.as_mut().poll(task).map(|_| "gate_timeout")
                                         }
                                     }).await;
-                                    let _ = target.update(cx, |this, w, _| {
+                                    if let Some(trace) = trace {
+                                        trace.mark(gate);
+                                    }
+                                    let activated = target.update(cx, |this, w, cx| {
                                         if this.route_generation == generation
                                             && this.tab().id == tab
                                             && req.dir.as_deref().is_some_and(|dir| {
                                                 same_folder(&this.tab().path, dir)
                                             })
                                         {
-                                            activate_window(w);
+                                            activate_location(w, cx, trace);
+                                        } else if let Some(trace) = trace {
+                                            trace.mark("superseded");
                                         }
                                     });
+                                    if activated.is_err() && let Some(trace) = trace {
+                                        trace.mark("window_closed");
+                                    }
                                 })
                                 .detach();
                             }

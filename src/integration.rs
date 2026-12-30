@@ -20,6 +20,7 @@ pub(crate) mod host;
 pub(crate) mod menu;
 mod redirect;
 pub(crate) mod shell_window;
+pub(crate) mod timing;
 pub(crate) mod reg;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,6 +55,8 @@ impl Options {
 
 #[derive(Clone, Default)]
 pub struct Request {
+    // Assigned by the receiving process and never serialized over WM_COPYDATA.
+    pub trace: Option<timing::Trace>,
     pub dir: Option<PathBuf>,
     pub item: Option<PathBuf>,
     pub right: Option<PathBuf>,
@@ -72,7 +75,7 @@ pub(super) struct Forwarded {
 }
 pub enum Event {
     Open(Request, Option<Handoff>),
-    ShellSelect(u64, PathBuf),
+    ShellSelect(u64, PathBuf, timing::Trace),
     Reload,
     Exit,
     Warning(String),
@@ -113,6 +116,7 @@ impl Request {
             }
         }
         Some(Self {
+            trace: None,
             dir,
             item,
             right,
@@ -278,6 +282,7 @@ pub fn run() -> Result<(), String> {
         crate::ui::run(rx);
         shell_window::shutdown();
         drop(guard);
+        timing::shutdown();
     }
     Ok(())
 }

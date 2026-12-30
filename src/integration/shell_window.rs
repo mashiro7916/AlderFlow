@@ -2,6 +2,7 @@
 //! run off the GPUI thread. COM callbacks only enqueue paths for the owning view.
 mod com;
 
+use super::timing::Trace;
 use super::{Event, Options, host};
 use std::{
     collections::HashMap,
@@ -61,17 +62,28 @@ impl Target {
     }
 
     fn select(&self, child: *const ITEMIDLIST, flags: u32) -> Result<()> {
+        // Windows can clear the previous selection before sending the real item.
+        let mask = (SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_ENSUREVISIBLE.0) as u32;
+        let trace = (flags & mask != 0).then(|| {
+            let trace = Trace::start("shell");
+            trace.note("select_received", format!("view={} flags=0x{flags:X}", self.id));
+            trace
+        });
         if !self.live() {
+            if let Some(trace) = trace {
+                trace.mark("select_inactive");
+            }
             return Err(E_FAIL.into());
         }
-        // Windows can clear the previous selection before sending the real item.
-        if flags & (SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_ENSUREVISIBLE.0) as u32 == 0 {
-            return Ok(());
-        }
+        let Some(trace) = trace else { return Ok(()) };
         if child.is_null() {
+            trace.mark("select_null_child");
             return Err(E_INVALIDARG.into());
         }
-        let folder = self.pidl.get().ok_or(E_FAIL)?.as_ptr().cast::<ITEMIDLIST>();
+        let folder = self.pidl.get().ok_or_else(|| {
+            trace.mark("select_missing_folder");
+            E_FAIL
+        })?.as_ptr().cast::<ITEMIDLIST>();
         let path = unsafe {
             // IShellView normally gets one relative child. Only accept an
             // absolute PIDL when it names a direct child of this exact view.
@@ -79,26 +91,40 @@ impl Target {
             if last.is_null()
                 || (last.cast_const() != child && !ILIsParent(folder, child, true).as_bool())
             {
+                trace.mark("select_invalid_child");
                 return Err(E_INVALIDARG.into());
             }
             let full = ILCombine(Some(folder), Some(last));
             if full.is_null() {
+                trace.mark("select_combine_failed");
                 return Err(E_FAIL.into());
             }
+            trace.mark("resolve_start");
             let name = SHGetNameFromIDList(full, SIGDN_FILESYSPATH);
             ILFree(Some(full));
-            let name = name?;
+            let name = name.inspect_err(|e| {
+                trace.note("resolve_failed", format!("hr=0x{:08X}", e.code().0));
+            })?;
+            trace.mark("resolve_done");
             let path = PathBuf::from(OsString::from_wide(name.as_wide()));
             CoTaskMemFree(Some(name.0.cast()));
             path
         };
         let Some(parent) = path.parent() else {
+            trace.mark("select_missing_parent");
             return Err(E_INVALIDARG.into());
         };
         if !parent.as_os_str().eq_ignore_ascii_case(self.folder.as_os_str()) {
+            trace.mark("select_parent_mismatch");
             return Err(E_INVALIDARG.into());
         }
-        if !self.live() || !host::send(Event::ShellSelect(self.id, path)) {
+        if !self.live() {
+            trace.mark("select_inactive");
+            return Err(E_FAIL.into());
+        }
+        let sent = host::send(Event::ShellSelect(self.id, path, trace));
+        trace.note("dispatch", format!("sent={sent}"));
+        if !sent {
             return Err(E_FAIL.into());
         }
         Ok(())
@@ -143,7 +169,9 @@ impl Binding {
             }
             old.live.store(false, Ordering::Release);
         }
-        let Some(tx) = WORKER.get_or_init(start_worker) else {
+        let trace = Trace::start("register");
+        let Some(tx) = WORKER.get_or_init(|| start_worker(trace)) else {
+            trace.note("register_done", "ok=false reason=worker_unavailable".into());
             return;
         };
         let target = Arc::new(Target {
@@ -154,7 +182,10 @@ impl Binding {
             live: AtomicBool::new(true),
         });
         self.current = Some(target.clone());
-        let _ = tx.send(Change::Publish(target));
+        trace.note("enqueue", format!("view={}", target.id));
+        if tx.send(Change::Publish(target, trace)).is_err() {
+            trace.note("register_done", "ok=false reason=queue_closed".into());
+        }
     }
 
     fn withdraw(&mut self) {
@@ -181,54 +212,91 @@ struct Registration {
     _dispatch: IDispatch,
 }
 
+fn registration_call<T>(
+    trace: Trace,
+    stage: &'static str,
+    class: &'static str,
+    call: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    trace.note(stage, format!("class={class} phase=start"));
+    let result = call();
+    match &result {
+        Ok(_) => trace.note(stage, format!("class={class} phase=done ok=true")),
+        Err(e) => trace.note(
+            stage,
+            format!("class={class} phase=done ok=false hr=0x{:08X}", e.code().0),
+        ),
+    }
+    result
+}
+
 impl Registration {
-    fn open(target: &Arc<Target>) -> Result<Self> {
+    fn open(target: &Arc<Target>, trace: Trace) -> Result<Self> {
         unsafe {
             let mut process = 0;
             let tid = GetWindowThreadProcessId(target.hwnd(), Some(&mut process));
             if tid == 0 || process != std::process::id() || !target.live() {
+                trace.mark("invalid_target");
                 return Err(E_FAIL.into());
             }
             let mut pidl = std::ptr::null_mut();
-            SHParseDisplayName(&HSTRING::from(target.folder.as_os_str()), None, &mut pidl, 0, None)?;
+            trace.mark("parse_start");
+            SHParseDisplayName(&HSTRING::from(target.folder.as_os_str()), None, &mut pidl, 0, None)
+                .inspect_err(|e| trace.note("parse_failed", format!("hr=0x{:08X}", e.code().0)))?;
             if pidl.is_null() {
+                trace.mark("parse_empty");
                 return Err(E_FAIL.into());
             }
+            trace.mark("parse_done");
             let size = ILGetSize(Some(pidl));
             let bytes = std::slice::from_raw_parts(pidl.cast::<u8>(), size as usize);
             let location = InitVariantFromBuffer(bytes.as_ptr().cast(), size);
             let _ = target.pidl.set(Box::from(bytes));
             CoTaskMemFree(Some(pidl.cast()));
-            let location = location?;
+            let location = location.inspect_err(|e| {
+                trace.note("location_failed", format!("hr=0x{:08X}", e.code().0));
+            })?;
             if !target.live() {
+                trace.mark("target_inactive");
                 return Err(E_FAIL.into());
             }
+            trace.mark("shell_create_start");
             let mut registration = Self {
                 id: target.id,
-                windows: CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?,
+                windows: CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).inspect_err(|e| {
+                    trace.note("shell_create_failed", format!("hr=0x{:08X}", e.code().0));
+                })?,
                 cookies: Vec::new(),
                 _dispatch: com::dispatch(target.clone()),
             };
+            trace.mark("shell_ready");
             let shell = &registration.windows;
             let root = VARIANT::default();
             // Different Shell callers search for folder and browser windows
             // separately. Pair every pending registration with Register or Revoke.
-            for class in [SWC_EXPLORER, SWC_BROWSER] {
+            for (class, label) in [(SWC_EXPLORER, "explorer"), (SWC_BROWSER, "browser")] {
                 if !target.live() {
+                    trace.mark("target_inactive");
                     break;
                 }
-                let pending = shell.RegisterPending(tid as i32, &location, &root, class).ok();
-                let cookie = shell.Register(&registration._dispatch, target.window as i32, class);
+                let pending = registration_call(trace, "register_pending", label, || {
+                    shell.RegisterPending(tid as i32, &location, &root, class)
+                }).ok();
+                let cookie = registration_call(trace, "register", label, || {
+                    shell.Register(&registration._dispatch, target.window as i32, class)
+                });
                 if let Some(pending) = pending
                     && cookie.as_ref().ok().copied() != Some(pending)
                 {
-                    let _ = shell.Revoke(pending);
+                    let _ = registration_call(trace, "revoke_pending", label, || shell.Revoke(pending));
                 }
                 let Ok(cookie) = cookie else { continue };
                 if !registration.cookies.contains(&cookie) {
                     registration.cookies.push(cookie);
                 }
-                let _ = shell.OnNavigate(cookie, &location);
+                let _ = registration_call(trace, "on_navigate", label, || {
+                    shell.OnNavigate(cookie, &location)
+                });
             }
             if registration.cookies.is_empty() || !target.live() {
                 return Err(E_FAIL.into());
@@ -247,27 +315,43 @@ impl Drop for Registration {
 }
 
 enum Change {
-    Publish(Arc<Target>),
+    Publish(Arc<Target>, Trace),
     Withdraw(isize, u64),
     Stop(mpsc::SyncSender<()>),
 }
 
-fn start_worker() -> Option<mpsc::Sender<Change>> {
+fn start_worker(first: Trace) -> Option<mpsc::Sender<Change>> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("AlderFlow ShellWindows".into())
         .spawn(move || {
-            if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+            let init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            if init.is_err() {
+                first.note("worker_init_failed", format!("hr=0x{:08X}", init.0));
                 return;
             }
             let mut views = HashMap::<isize, Registration>::new();
             let mut finished = None;
             for change in rx {
                 match change {
-                    Change::Publish(target) => {
+                    Change::Publish(target, trace) => {
+                        trace.note("worker_received", format!("view={}", target.id));
                         views.remove(&target.window);
-                        if target.live() && let Ok(view) = Registration::open(&target) {
-                            views.insert(target.window, view);
+                        trace.mark("previous_released");
+                        if !target.live() {
+                            trace.note("register_done", "ok=false reason=inactive".into());
+                            continue;
+                        }
+                        match Registration::open(&target, trace) {
+                            Ok(view) => {
+                                let count = view.cookies.len();
+                                views.insert(target.window, view);
+                                trace.note("register_done", format!("ok=true cookies={count}"));
+                            }
+                            Err(e) => trace.note(
+                                "register_done",
+                                format!("ok=false hr=0x{:08X}", e.code().0),
+                            ),
                         }
                     }
                     Change::Withdraw(window, id) => {

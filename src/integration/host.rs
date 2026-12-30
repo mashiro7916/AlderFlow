@@ -155,6 +155,20 @@ impl Drop for Guard {
     }
 }
 
+fn send_location(mut req: Request, source: &'static str) -> bool {
+    if req.dir.is_some() {
+        let trace = super::timing::Trace::start("open");
+        trace.note("received", format!("source={source} item={}", req.item.is_some()));
+        req.trace = Some(trace);
+    }
+    let trace = req.trace;
+    let sent = send(Event::Open(req, None));
+    if !sent && let Some(trace) = trace {
+        trace.mark("queue_failed");
+    }
+    sent
+}
+
 pub fn connect(
     first: Option<Request>,
 ) -> Result<Option<(Guard, async_channel::Receiver<Event>)>, String> {
@@ -180,7 +194,7 @@ pub fn connect(
     let (tx, rx) = async_channel::bounded(128);
     let _ = SEND.set(tx);
     if let Some(req) = first {
-        send(Event::Open(req, None));
+        send_location(req, "launch");
     }
     let (ready, done) = mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
@@ -275,7 +289,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 }
                 let bytes =
                     std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
-                let ok = Request::unpack(bytes).is_some_and(|r| send(Event::Open(r, None)));
+                let ok = Request::unpack(bytes).is_some_and(|r| send_location(r, "ipc"));
                 return LRESULT(ok as isize);
             }
             WM_HOTKEY if w.0 == KEY as usize => {
@@ -441,6 +455,7 @@ impl Runtime {
     fn reload(&mut self, hwnd: HWND) {
         self.disable(hwnd);
         let options = reg::read();
+        super::timing::settings(&options);
         if !options.resident() {
             return;
         }
@@ -472,24 +487,31 @@ impl Runtime {
             self.stop = Some(cancel.clone());
             thread::spawn(move || {
                 let worker = cancel.clone();
-                let status = super::redirect::watch(cancel.clone(), move |dir, item| {
+                let status = super::redirect::watch(cancel.clone(), move |dir, item, trace| {
                     if worker.load(Ordering::Acquire) {
                         return None;
                     }
                     let (ack, wait) = mpsc::sync_channel(1);
                     let (finish, done) = async_channel::bounded(1);
                     let req = Request {
+                        trace: Some(trace),
                         dir: Some(dir),
                         item,
                         ..Default::default()
                     };
                     let handoff = super::Handoff { ready: ack, done };
                     if !send(Event::Open(req, Some(handoff))) {
+                        trace.mark("queue_failed");
                         return None;
                     }
-                    let loaded = wait.recv_timeout(Duration::from_millis(1150))
-                        .unwrap_or(false)
-                        && !worker.load(Ordering::Acquire);
+                    let reply = wait.recv_timeout(Duration::from_millis(1150));
+                    let loaded = reply.unwrap_or(false) && !worker.load(Ordering::Acquire);
+                    trace.mark(match reply {
+                        Ok(true) => "ack_ready",
+                        Ok(false) => "ack_missing",
+                        Err(mpsc::RecvTimeoutError::Timeout) => "ack_timeout",
+                        Err(mpsc::RecvTimeoutError::Disconnected) => "ack_cancelled",
+                    });
                     Some(super::Forwarded { loaded, done: finish })
                 });
                 if let Err(e) = status

@@ -101,8 +101,16 @@ impl Browser {
                     tab.space = space;
                     tab.archive = archive;
                     match result {
-                        Ok(entries) => tab.replace(entries),
+                        Ok(entries) => {
+                            if let Some(trace) = tab.location_trace {
+                                trace.mark("listing_ready");
+                            }
+                            tab.replace(entries);
+                        }
                         Err(e) => {
+                            if let Some(trace) = tab.location_trace.take() {
+                                trace.mark("listing_failed");
+                            }
                             tab.clear();
                             tab.entries.clear();
                             tab.error = Some(e)
