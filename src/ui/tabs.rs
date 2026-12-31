@@ -79,6 +79,19 @@ impl Tab {
         self.space = None;
         self.scroll = UniformListScrollHandle::new();
     }
+    pub(super) fn reveal(&mut self, path: &Path, width: f32) -> bool {
+        let Some(index) = self.entries.iter().position(|entry| {
+            entry.path.as_os_str().eq_ignore_ascii_case(path.as_os_str())
+        }) else {
+            return false;
+        };
+        self.selected = BTreeSet::from([index]);
+        self.cursor = Some(index);
+        self.anchor = self.cursor;
+        self.scroll
+            .scroll_to_item(index / self.mode().cols(width), ScrollStrategy::Nearest);
+        true
+    }
     pub(super) fn replace(&mut self, entries: Vec<Entry>) {
         let keep: HashSet<_> = self.paths().into_iter().collect();
         let old_mode = self.mode();
@@ -93,20 +106,8 @@ impl Tab {
             .enumerate()
             .filter_map(|(i, e)| keep.contains(&e.path).then_some(i))
             .collect();
-        let mut revealed = self.reveal_program.is_none();
-        if let Some((program, width)) = self.reveal_program.take() {
-            if let Some(index) = self.entries.iter().position(|entry| {
-                entry
-                    .path
-                    .as_os_str()
-                    .eq_ignore_ascii_case(program.as_os_str())
-            }) {
-                revealed = true;
-                self.selected = BTreeSet::from([index]);
-                self.scroll
-                    .scroll_to_item(index / self.mode().cols(width), ScrollStrategy::Nearest);
-            }
-        }
+        let revealed = self.reveal_program.take()
+            .is_none_or(|(path, width)| self.reveal(&path, width));
         if let Some(ready) = self.handoff.take() {
             let _ = ready.send(revealed);
         }

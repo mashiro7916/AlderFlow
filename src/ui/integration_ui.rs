@@ -1,4 +1,5 @@
 use super::*;
+use crate::integration::shell_window::same_folder;
 use crate::integration::{Event, Options, Request, host, reg};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::time::Duration;
@@ -21,7 +22,50 @@ fn activate_window(w: &mut Window) {
     w.activate_window();
 }
 
+pub(super) fn window_id(w: &Window) -> isize {
+    match HasWindowHandle::window_handle(w).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(native)) => native.hwnd.get(),
+        _ => 0,
+    }
+}
+
 impl Browser {
+    pub(super) fn sync_shell_location(&mut self) {
+        let tab = self.panels[self.active].tab();
+        let available = self.can_route()
+            && !self.space.visible
+            && tab.archive.is_none()
+            && tab.query.is_empty()
+            && tab.error.is_none()
+            && !(tab.busy && tab.path.ancestors().any(archive_ui::supported));
+        self.shell.publish(available.then_some(tab.path.as_path()));
+    }
+
+    fn shell_select(
+        &mut self,
+        token: u64,
+        path: &Path,
+        select: bool,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        // Navigation may have overtaken a queued COM callback.
+        self.sync_shell_location();
+        if !self.shell.matches(token)
+            || !path.parent().is_some_and(|dir| same_folder(&self.tab().path, dir))
+        {
+            return false;
+        }
+        let request = Request {
+            dir: Some(self.tab().path.clone()),
+            item: Some(path.to_owned()),
+            ..Default::default()
+        };
+        self.receive_path(&request, select, None, w, cx);
+        activate_window(w);
+        true
+    }
+
     pub(super) fn integration_settings(&mut self, w: &mut Window, cx: &mut Cx) {
         self.open_settings(SettingsPage::Windows, w, cx);
     }
@@ -156,17 +200,34 @@ impl Browser {
         let Some(dir) = &r.dir else {
             return;
         };
+        self.route_generation = self.route_generation.wrapping_add(1);
         self.show_files(w, cx);
         let matched = if r.right.is_none() {
             self.tab_at_path(dir)
         } else {
             None
         };
+        let item = r.item.as_deref().filter(|_| show_item);
+        let mut pending = true;
         if let Some((pane, idx)) = matched {
+            let switched = self.active != pane || self.panels[pane].at != idx;
             self.active = pane;
             self.panels[pane].at = idx;
-            self.tab_mut().clear();
-            self.load(pane, cx);
+            let width = self.pane_width(f32::from(w.viewport_size().width));
+            let tab = self.tab_mut();
+            let resolving = tab.busy && tab.reveal_program.is_some();
+            let busy = tab.busy;
+            let failed = tab.error.is_some();
+            tab.clear();
+            let found = item.is_some_and(|path| tab.reveal(path, width));
+            pending = !found && (item.is_some() || busy || failed || switched);
+            // A repeated click on a visible file should neither cancel a scan
+            // nor wait for disk space, sorting, or a second directory listing.
+            // A missing download may have arrived after an older scan started.
+            let missing = item.is_some() && !found;
+            if (missing && !resolving) || (!busy && (switched || failed)) {
+                self.load(pane, cx);
+            }
         } else {
             if r.right.is_some() {
                 self.active = 0;
@@ -179,24 +240,17 @@ impl Browser {
             self.extra(right.clone(), cx);
         }
         self.activate(self.active, w, cx);
-        let width = f32::from(w.viewport_size().width);
-        let pane = self.pane_width(width);
-        if show_item && let Some(item) = &r.item {
-            self.tab_mut().reveal_program = Some((item.clone(), pane));
+        if pending {
+            let width = self.pane_width(f32::from(w.viewport_size().width));
+            self.tab_mut().reveal_program = item.map(|path| (path.to_owned(), width));
+            self.tab_mut().handoff = ready;
+        } else if let Some(reply) = ready {
+            let _ = reply.send(true);
         }
-        self.tab_mut().handoff = ready;
+        self.sync_shell_location();
         cx.notify();
     }
 }
-fn same_folder(a: &Path, b: &Path) -> bool {
-    a == b
-        || a.components()
-            .map(|p| p.as_os_str())
-            .zip(b.components().map(|p| p.as_os_str()))
-            .all(|(x, y)| x.eq_ignore_ascii_case(y))
-            && a.components().count() == b.components().count()
-}
-
 fn windows_in_order(cx: &App) -> Vec<WindowHandle<Browser>> {
     let mut list = cx.window_stack().unwrap_or_default();
     for handle in cx.windows() {
@@ -266,6 +320,12 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                         }
                         Event::Reload => {
                             options = reg::read();
+                            for h in app.update(|cx| windows_in_order(cx)) {
+                                let _ = h.update(app, |this, _, _| {
+                                    this.shell.configure(&options);
+                                    this.sync_shell_location();
+                                });
+                            }
                             app.update(|cx| {
                                 if cx.windows().is_empty() && !host::resident() {
                                     cx.quit();
@@ -309,6 +369,15 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 }
                                 app.update(|cx| cx.quit());
                                 break;
+                            }
+                        }
+                        Event::ShellSelect(token, path) => {
+                            for h in app.update(|cx| windows_in_order(cx)) {
+                                if h.update(app, |this, w, cx| {
+                                    this.shell_select(token, &path, options.select, w, cx)
+                                }).unwrap_or(false) {
+                                    break;
+                                }
                             }
                         }
                         Event::Open(req, receipt) => {
@@ -363,38 +432,53 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                     }
                                 }
                             };
-                            let (ready, loaded) = mpsc::sync_channel(1);
-                            let routed = target
-                                .update(app, |this, w, cx| {
-                                    this.receive_path(
-                                        &req,
-                                        options.select,
-                                        quiet.then_some(ready),
-                                        w,
-                                        cx,
-                                    );
-                                    if !quiet {
-                                        activate_window(w);
-                                    }
-                                })
-                                .is_ok();
-                            if let Some(reply) = receipt
-                                && routed
+                            let (ready, done) = match receipt {
+                                Some(h) => (Some(h.ready), Some(h.done)),
+                                None => (None, None),
+                            };
+                            let routed = target.update(app, |this, w, cx| {
+                                if chosen.is_none() {
+                                    this.shell.configure(&options);
+                                } else if !quiet && req.item.is_none() && req.right.is_none()
+                                    && let Some(dir) = req.dir.as_deref()
+                                {
+                                    this.shell.external_open(dir);
+                                }
+                                this.receive_path(&req, options.select, ready, w, cx);
+                                this.sync_shell_location();
+                                if !quiet {
+                                    activate_window(w);
+                                }
+                                (this.route_generation, this.tab().id)
+                            });
+                            if let Some(done) = done
+                                && let Ok((generation, tab)) = routed
                             {
                                 app.spawn(async move |cx| {
-                                    let wait = cx.background_executor().spawn(async move {
-                                        loaded
-                                            .recv_timeout(Duration::from_millis(1000))
-                                            .unwrap_or(false)
+                                    // Wait for the final Explorer decision, not a fixed delay.
+                                    // A stalled Shell RPC must not strand a hidden window.
+                                    use std::future::{Future, poll_fn};
+                                    use std::pin::pin;
+                                    let mut decision = pin!(done.recv());
+                                    let mut timeout = pin!(cx.background_executor()
+                                        .timer(Duration::from_millis(1500)));
+                                    poll_fn(|task| {
+                                        if decision.as_mut().poll(task).is_ready() {
+                                            std::task::Poll::Ready(())
+                                        } else {
+                                            timeout.as_mut().poll(task)
+                                        }
+                                    }).await;
+                                    let _ = target.update(cx, |this, w, _| {
+                                        if this.route_generation == generation
+                                            && this.tab().id == tab
+                                            && req.dir.as_deref().is_some_and(|dir| {
+                                                same_folder(&this.tab().path, dir)
+                                            })
+                                        {
+                                            activate_window(w);
+                                        }
                                     });
-                                    let success = wait.await;
-                                    let _ = reply.send(success);
-                                    // Let the Windows worker make its final foreground/selection
-                                    // decision before putting this view in front of Explorer.
-                                    cx.background_executor()
-                                        .timer(Duration::from_millis(210))
-                                        .await;
-                                    let _ = target.update(cx, |_, w, _| activate_window(w));
                                 })
                                 .detach();
                             }

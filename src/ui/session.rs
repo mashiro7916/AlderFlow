@@ -12,6 +12,7 @@ pub(super) struct Session {
     indices: [usize; 2],
     pub(super) focused: usize,
     pins: Vec<Vec<u16>>,
+    frequent_files: Vec<Vec<u16>>,
     pub(super) single: bool,
     pub(super) hidden: bool,
     options: [Vec<(usize, bool)>; 2],
@@ -57,6 +58,7 @@ impl Session {
             Some(encoded(&root.join(relative)))
         };
         self.pins = self.pins.iter().filter_map(|p| rebase(p)).collect();
+        self.frequent_files = self.frequent_files.iter().filter_map(|p| rebase(p)).collect();
         if let NewTabFolder::Custom(path) = &self.prefs.new_tab {
             self.prefs.new_tab = rebase(path)
                 .map(NewTabFolder::Custom)
@@ -81,6 +83,10 @@ impl Session {
 
     pub(super) fn pinned_paths(&self) -> Vec<PathBuf> {
         self.pins.iter().map(|path| decoded(path)).collect()
+    }
+
+    pub(super) fn frequent_files(&self) -> frequent::SavedFiles {
+        frequent::SavedFiles::new(self.frequent_files.iter().map(|path| decoded(path)))
     }
 
     fn read() -> Self {
@@ -174,6 +180,7 @@ impl Browser {
             single: self.single,
             hidden: self.hidden,
             pins: self.pins.iter().map(|p| encoded(p)).collect(),
+            frequent_files: self.frequent_files.paths().iter().map(|p| encoded(p)).collect(),
             ..Session::default()
         };
         if self.prefs.restore_tabs {

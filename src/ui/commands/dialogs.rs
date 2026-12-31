@@ -93,7 +93,7 @@ impl Browser {
                     self.start_job(Work::ClearHistory);
                 }
             }
-            Modal::Settings | Modal::Basket { .. } | Modal::Locks | Modal::FolderTree(_) => return,
+            Modal::Frequent(_) | Modal::Settings | Modal::Basket { .. } | Modal::Locks | Modal::FolderTree(_) => return,
             Modal::Extract(request) => self.start_job(Work::Extract(request)),
             Modal::Zip(items, dir) => self.start_job(Work::Archive(items, dir)),
             Modal::Address(p) => {

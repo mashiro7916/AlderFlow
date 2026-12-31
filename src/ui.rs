@@ -43,6 +43,7 @@ use thumbnails::{LayoutMode, Media, Thumbnails, media};
 mod renamer;
 use renamer::BatchPanel;
 mod commands;
+mod frequent;
 mod integration_ui;
 mod marquee;
 mod smart_paste;
@@ -91,6 +92,7 @@ struct FileMenu {
 enum Modal {
     FolderTree(Entity<view::folder_tree::FolderTree>),
     Settings,
+    Frequent(Arc<frequent::Ranking>),
     Locks,
     Extract(Extraction),
     ClearHistory,
@@ -127,6 +129,7 @@ enum Cmd {
     Timeline,
     Undo,
     Collect,
+    ToggleFrequent,
     ShowBasket,
     Back,
     Forward,
@@ -170,6 +173,8 @@ pub(crate) enum Work {
     Batch(Vec<Change>),
 }
 struct Browser {
+    shell: crate::integration::shell_window::Binding,
+    route_generation: u64,
     integration: crate::integration::Options,
     integration_notice: String,
     prefs: Preferences,
@@ -194,6 +199,7 @@ struct Browser {
     single: bool,
     hidden: bool,
     pins: Vec<PathBuf>,
+    frequent_files: frequent::SavedFiles,
     places: Places,
     drives: Places,
     focus: FocusHandle,
@@ -281,7 +287,10 @@ impl Browser {
             })
             .unwrap_or(true)
         });
+        cx.observe_self(|this, _| this.sync_shell_location()).detach();
         let mut this = Self {
+            shell: crate::integration::shell_window::Binding::new(integration_ui::window_id(win)),
+            route_generation: 0,
             integration: crate::integration::Options::default(),
             integration_notice: String::new(),
             prefs: s.prefs.clone(),
@@ -306,6 +315,7 @@ impl Browser {
             single: s.single,
             hidden: s.hidden,
             pins: s.pinned_paths(),
+            frequent_files: s.frequent_files(),
             places,
             drives: vec![],
             focus,

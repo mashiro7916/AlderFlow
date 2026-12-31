@@ -209,14 +209,14 @@ impl Browser {
             .child(setting(
                 "integration-redirect",
                 crate::tr!(
-                    "將新開的檔案總管視窗轉到 AlderFlow",
-                    "新しいエクスプローラーのウィンドウを AlderFlow に転送",
-                    "Redirect new File Explorer windows to AlderFlow"
+                    "在 AlderFlow 開啟檔案位置，並接手新開的檔案總管視窗",
+                    "AlderFlow でファイルの場所を開き、新しいエクスプローラーのウィンドウを転送",
+                    "Show files in AlderFlow and redirect new Explorer windows"
                 ),
                 crate::tr!(
-                    "從 Chrome 開啟時，檔案總管可能短暫出現。沿用現有視窗時可能無法轉交。",
-                    "Chrome から開くとエクスプローラーが一瞬表示される場合があります。既存のウィンドウが使われると転送できない場合があります。",
-                    "File Explorer may appear briefly when opening from Chrome. Redirection may fail if an existing window is reused."
+                    "優先在目前的資料夾直接定位。若 Windows 改開檔案總管，會嘗試接手新視窗，畫面可能短暫出現。",
+                    "現在のフォルダーで直接表示します。Windows がエクスプローラーを開く場合は、新しいウィンドウの転送を試みます。一瞬表示されることがあります。",
+                    "Try the active folder first. If Windows opens a new Explorer window, AlderFlow tries to take over. Explorer may appear briefly."
                 ),
                 opts.redirect,
                 |o| o.redirect = !o.redirect,

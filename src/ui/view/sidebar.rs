@@ -162,6 +162,7 @@ impl Browser {
         }
         places = places
             .child(section(crate::tr!("快速存取", "クイックアクセス", "Quick access")))
+            .child(self.frequent_link(cx))
             .children(self.places.iter().enumerate().map(|(i, (name, path))| {
                 self.side_link(
                     format!("place-{i}"),

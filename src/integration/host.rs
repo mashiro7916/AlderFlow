@@ -42,7 +42,7 @@ fn instance() -> String {
     let id = crc32fast::hash(path.to_string_lossy().to_lowercase().as_bytes());
     format!("AlderFlow.Shell.15.{id:08x}")
 }
-fn send(event: Event) -> bool {
+pub(super) fn send(event: Event) -> bool {
     SEND.get().is_some_and(|tx| tx.try_send(event).is_ok())
 }
 pub fn resident() -> bool {
@@ -289,8 +289,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 _ => {}
             },
             WM_CLOSE => return LRESULT(0),
-            m if m != 0 && m == SHELL_RESTART.get() && resident() => {
-                tray(hwnd, true);
+            m if m != 0 && m == SHELL_RESTART.get() => {
+                if resident() {
+                    tray(hwnd, true);
+                }
+                // Explorer discarded its ShellWindows registrations.
+                send(Event::Reload);
             }
             _ => return DefWindowProcW(hwnd, msg, w, l),
         }
@@ -470,20 +474,23 @@ impl Runtime {
                 let worker = cancel.clone();
                 let status = super::redirect::watch(cancel.clone(), move |dir, item| {
                     if worker.load(Ordering::Acquire) {
-                        return false;
+                        return None;
                     }
                     let (ack, wait) = mpsc::sync_channel(1);
+                    let (finish, done) = async_channel::bounded(1);
                     let req = Request {
                         dir: Some(dir),
                         item,
                         ..Default::default()
                     };
-                    if !send(Event::Open(req, Some(ack))) {
-                        return false;
+                    let handoff = super::Handoff { ready: ack, done };
+                    if !send(Event::Open(req, Some(handoff))) {
+                        return None;
                     }
-                    wait.recv_timeout(Duration::from_millis(1150))
+                    let loaded = wait.recv_timeout(Duration::from_millis(1150))
                         .unwrap_or(false)
-                        && !worker.load(Ordering::Acquire)
+                        && !worker.load(Ordering::Acquire);
+                    Some(super::Forwarded { loaded, done: finish })
                 });
                 if let Err(e) = status
                     && !cancel.load(Ordering::Acquire)
