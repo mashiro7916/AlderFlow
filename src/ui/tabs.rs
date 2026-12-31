@@ -4,7 +4,6 @@ pub(super) struct Tab {
     pub(super) archive: Option<Arc<crate::archive::Archive>>,
     pub(super) reveal_program: Option<(PathBuf, f32)>,
     pub(super) handoff: Option<crate::integration::Receipt>,
-    pub(super) location_trace: Option<crate::integration::timing::Trace>,
     pub(super) id: u64,
     pub(super) path: PathBuf,
     pub(super) back: Vec<PathBuf>,
@@ -32,7 +31,6 @@ impl Tab {
             archive: None,
             reveal_program: None,
             handoff: None,
-            location_trace: None,
             id: COUNTER.fetch_add(1, Ordering::Relaxed),
             path,
             back: vec![],
@@ -61,9 +59,6 @@ impl Tab {
             .collect()
     }
     pub(super) fn clear(&mut self) {
-        if let Some(trace) = self.location_trace.take() {
-            trace.mark("listing_cancelled");
-        }
         self.reveal_program = None;
         self.handoff = None;
         self.selected.clear();
@@ -111,13 +106,8 @@ impl Tab {
             .enumerate()
             .filter_map(|(i, e)| keep.contains(&e.path).then_some(i))
             .collect();
-        let selecting = self.reveal_program.is_some();
         let revealed = self.reveal_program.take()
             .is_none_or(|(path, width)| self.reveal(&path, width));
-        if let Some(trace) = self.location_trace.take() {
-            let outcome = if !selecting { "folder" } else if revealed { "selected" } else { "missing" };
-            trace.note("selection_done", format!("source=listing outcome={outcome}"));
-        }
         if let Some(ready) = self.handoff.take() {
             let _ = ready.send(revealed);
         }
@@ -127,9 +117,6 @@ impl Tab {
 }
 impl Drop for Tab {
     fn drop(&mut self) {
-        if let Some(trace) = self.location_trace.take() {
-            trace.mark("tab_closed");
-        }
         self.cancel.store(true, Ordering::Relaxed);
     }
 }

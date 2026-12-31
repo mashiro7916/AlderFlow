@@ -20,7 +20,6 @@ pub(crate) mod host;
 pub(crate) mod menu;
 mod redirect;
 pub(crate) mod shell_window;
-pub(crate) mod timing;
 pub(crate) mod reg;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,8 +54,6 @@ impl Options {
 
 #[derive(Clone, Default)]
 pub struct Request {
-    // Sender and receiver each use a local trace. Neither is part of WM_COPYDATA.
-    pub trace: Option<timing::Trace>,
     pub dir: Option<PathBuf>,
     pub item: Option<PathBuf>,
     pub right: Option<PathBuf>,
@@ -75,7 +72,7 @@ pub(super) struct Forwarded {
 }
 pub enum Event {
     Open(Request, Option<Handoff>),
-    ShellSelect(u64, PathBuf, timing::Trace),
+    ShellSelect(u64, PathBuf),
     Reload,
     Exit,
     Warning(String),
@@ -116,7 +113,6 @@ impl Request {
             }
         }
         Some(Self {
-            trace: None,
             dir,
             item,
             right,
@@ -228,19 +224,13 @@ fn setup_options(args: &[OsString]) -> Result<Options, String> {
     })
 }
 
-fn run(startup: Option<timing::Trace>) -> Result<(), String> {
-    if let Some(trace) = startup {
-        trace.mark("startup_ready");
-    }
+pub fn run() -> Result<(), String> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let verb = args.first().and_then(|s| s.to_str()).unwrap_or("");
     if crate::storage::portable() && matches!(verb, "--restore" | "--enable-all" | "--background" | "--settings" | "--setup-apply") {
         return Err("攜帶版不修改 Windows 設定。需要系統整合時請使用安裝版。".into());
     }
     crate::storage::prepare()?;
-    if let Some(trace) = startup {
-        trace.mark("profile_ready");
-    }
     if verb == "--setup-apply" {
         if !crate::storage::installed() || crate::storage::portable() {
             return Err("只有安裝版能套用安裝精靈的 Windows 整合設定。".into());
@@ -282,12 +272,7 @@ fn run(startup: Option<timing::Trace>) -> Result<(), String> {
     } else if verb == "--settings" {
         Some(Request { settings: true, ..Default::default() })
     } else {
-        let mut req = request(&args)?;
-        req.trace = startup;
-        if let Some(trace) = startup {
-            trace.note("request_ready", format!("item={}", req.item.is_some()));
-        }
-        Some(req)
+        Some(request(&args)?)
     };
     if let Some((guard, rx)) = host::connect(first)? {
         crate::ui::run(rx);
@@ -297,14 +282,8 @@ fn run(startup: Option<timing::Trace>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn main_entry(startup: Option<timing::Trace>) {
-    let result = run(startup);
-    if result.is_err() && let Some(trace) = startup {
-        trace.mark("startup_failed");
-    }
-    // Short-lived IPC senders must drain their log queue too.
-    timing::shutdown();
-    if let Err(e) = result {
+pub fn main_entry() {
+    if let Err(e) = run() {
         // A noninteractive caller receives an exit code and the backend's error text.
         if std::env::args_os()
             .nth(1)

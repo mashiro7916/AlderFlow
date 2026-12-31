@@ -1,7 +1,6 @@
 //! Opt-in, out-of-process Explorer handoff. This worker never changes shell
 //! associations or attaches code to Explorer. Only newly created frames qualify.
 
-use super::timing::Trace;
 use std::{
     collections::HashSet,
     ffi::OsString,
@@ -110,7 +109,7 @@ impl Drop for Apartment {
 
 pub fn watch(
     stop: Arc<AtomicBool>,
-    forward: impl Fn(PathBuf, Option<PathBuf>, Trace) -> Option<super::Forwarded>,
+    forward: impl Fn(PathBuf, Option<PathBuf>) -> Option<super::Forwarded>,
 ) -> Result<(), String> {
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -177,7 +176,6 @@ pub fn watch(
                     pending.push(Candidate {
                         frame,
                         created: Instant::now(),
-                        trace: Trace::start("explorer"),
                         activated: false,
                         previous: None,
                     });
@@ -204,7 +202,6 @@ pub fn watch(
 struct Candidate {
     frame: HWND,
     created: Instant,
-    trace: Trace,
     activated: bool,
     previous: Option<(View, Instant)>,
 }
@@ -222,43 +219,21 @@ impl Candidate {
     fn poll(
         &mut self,
         stop: &AtomicBool,
-        forward: &impl Fn(PathBuf, Option<PathBuf>, Trace) -> Option<super::Forwarded>,
+        forward: &impl Fn(PathBuf, Option<PathBuf>) -> Option<super::Forwarded>,
     ) -> bool {
-        if stop.load(Ordering::Acquire) {
-            self.trace.mark("candidate_stopped");
-            return false;
-        }
-        if self.created.elapsed() >= MAX_AGE {
-            self.trace.mark("candidate_expired");
+        if stop.load(Ordering::Acquire) || self.created.elapsed() >= MAX_AGE {
             return false;
         }
         if unsafe { GetForegroundWindow() } != self.frame {
-            if self.activated {
-                self.trace.mark("foreground_lost");
-                return false;
-            }
-            if self.created.elapsed() < Duration::from_millis(800) {
-                return true;
-            }
-            self.trace.mark("foreground_timeout");
-            return false;
+            return !self.activated && self.created.elapsed() < Duration::from_millis(800);
         }
-        if !self.activated {
-            self.activated = true;
-            self.trace.mark("foreground");
-        }
+        self.activated = true;
 
         let Some(view) = snapshot(self.frame) else {
-            if self.previous.is_some() {
-                self.trace.mark("snapshot_lost");
-                return false;
-            }
-            return true;
+            return self.previous.is_none();
         };
         let Some((previous, observed)) = &self.previous else {
-            let selected = view.selected.is_some();
             self.previous = Some((view, Instant::now()));
-            self.trace.note("snapshot_ready", format!("selected={selected}"));
             return true;
         };
         if previous != &view {
@@ -269,44 +244,32 @@ impl Candidate {
                 && view.selected.is_some()
             {
                 self.previous = Some((view, Instant::now()));
-                self.trace.mark("selection_added");
                 return true;
             }
-            self.trace.mark("view_changed");
             return false;
         }
         if view.selected.is_none() && observed.elapsed() < SELECTION_GRACE {
             return true;
         }
-        self.trace.note(
-            "view_stable",
-            format!("stable_ms={} selected={}", observed.elapsed().as_millis(), view.selected.is_some()),
-        );
         let unchanged = || {
             !stop.load(Ordering::Acquire)
                 && self.created.elapsed() < MAX_AGE
                 && foreground_tab(self.frame) == Some(view.tab)
         };
-        if !unchanged() {
-            self.trace.mark("forward_skipped");
-            return false;
+        if unchanged()
+            && let Some(reply) = forward(view.folder.clone(), view.selected.clone())
+        {
+            // Keep the original open on a timeout, interaction or selection
+            // change. Release the UI's activation gate only after this decision.
+            if reply.loaded
+                && unchanged()
+                && snapshot(self.frame).as_ref() == Some(&view)
+                && unchanged()
+            {
+                let _ = unsafe { PostMessageW(Some(self.frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+            let _ = reply.done.try_send(());
         }
-        self.trace.mark("forward_start");
-        let Some(reply) = forward(view.folder.clone(), view.selected.clone(), self.trace) else {
-            self.trace.mark("forward_no_reply");
-            return false;
-        };
-        self.trace.note("forward_reply", format!("loaded={}", reply.loaded));
-        // Keep the original open on a timeout, interaction or selection
-        // change. Release the UI's activation gate only after this decision.
-        let eligible = reply.loaded
-            && unchanged()
-            && snapshot(self.frame).as_ref() == Some(&view)
-            && unchanged();
-        let posted = eligible
-            && unsafe { PostMessageW(Some(self.frame), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok();
-        let _ = reply.done.try_send(());
-        self.trace.note("close_decision", format!("eligible={eligible} posted={posted}"));
         false
     }
 }

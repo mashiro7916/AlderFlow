@@ -1,7 +1,6 @@
 //! One COM identity per registered folder. Both Shell service lookup paths
 //! resolve to the same view, without retaining references back to the browser.
 
-use super::super::timing::Trace;
 use super::Target;
 use std::sync::Arc;
 use windows::{
@@ -25,7 +24,7 @@ use windows::{
             Controls::{LPFNSVADDPROPSHEETPAGE, TBBUTTON},
             Shell::{
                 _SVGIO, Common::ITEMIDLIST, FOLDERSETTINGS, IFolderView, IFolderView_Impl,
-                IFolderView2, IShellBrowser, IShellBrowser_Impl, IShellFolder, IShellView,
+                IShellBrowser, IShellBrowser_Impl, IShellFolder, IShellView,
                 IShellView_Impl, IWebBrowser_Impl, IWebBrowser2, IWebBrowser2_Impl,
                 IWebBrowserApp_Impl, SHBindToObject, SID_STopLevelBrowser, SVSI_DESELECTOTHERS,
                 SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT,
@@ -71,24 +70,6 @@ impl IDispatch_Impl for FolderWindow_Impl {
     }
 }
 
-fn shell_interface(id: GUID) -> String {
-    for (guid, name) in [
-        (SID_STopLevelBrowser, "STopLevelBrowser"),
-        (IShellBrowser::IID, "IShellBrowser"),
-        (IShellView::IID, "IShellView"),
-        (IFolderView::IID, "IFolderView"),
-        (IFolderView2::IID, "IFolderView2"),
-        (IServiceProvider::IID, "IServiceProvider"),
-        (IOleWindow::IID, "IOleWindow"),
-        (IUnknown::IID, "IUnknown"),
-    ] {
-        if id == guid {
-            return name.into();
-        }
-    }
-    format!("{id:?}")
-}
-
 impl IServiceProvider_Impl for FolderWindow_Impl {
     fn QueryService(
         &self,
@@ -118,15 +99,6 @@ impl IServiceProvider_Impl for FolderWindow_Impl {
         } else {
             E_NOINTERFACE
         };
-        if view || browser || iid == IShellView::IID || iid == IFolderView::IID || iid == IFolderView2::IID {
-            Trace::start("com").note(
-                "query_service",
-                format!(
-                    "view={} service={} iid={} hr=0x{:08X}",
-                    self.target.id, shell_interface(service), shell_interface(iid), hr.0,
-                ),
-            );
-        }
         hr.ok()
     }
 }
@@ -137,7 +109,6 @@ impl IWebBrowser_Impl for FolderWindow_Impl {
     }
 
     fn Document(&self) -> Result<IDispatch> {
-        Trace::start("com").note("document", format!("view={}", self.target.id));
         Ok(self.to_interface::<IWebBrowser2>().into())
     }
 
@@ -263,7 +234,6 @@ impl IOleWindow_Impl for FolderWindow_Impl {
 
 impl IShellBrowser_Impl for FolderWindow_Impl {
     fn QueryActiveShellView(&self) -> Result<IShellView> {
-        Trace::start("com").note("active_view", format!("view={}", self.target.id));
         Ok(self.to_interface::<IShellView>())
     }
 
@@ -321,12 +291,6 @@ impl IFolderView_Impl for FolderWindow_Impl {
         let pidl = self.target.pidl.get().ok_or(E_FAIL)?.as_ptr().cast::<ITEMIDLIST>();
         unsafe { SHBindToObject::<_, _, IShellFolder>(None, pidl, None) }
             .and_then(|folder| unsafe { folder.query(riid, ppv).ok() })
-            .inspect_err(|e| {
-                Trace::start("com").note(
-                    "get_folder_failed",
-                    format!("view={} iid={:?} hr=0x{:08X}", self.target.id, unsafe { *riid }, e.code().0),
-                );
-            })
     }
 
     fn SelectAndPositionItems(
@@ -340,12 +304,7 @@ impl IFolderView_Impl for FolderWindow_Impl {
         // to its last member or claim to have moved or renamed an item.
         const REVEAL: u32 = (SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0
             | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0) as u32;
-        let trace = Trace::start("com");
         let supported = count == 1 && flags & SVSI_SELECT.0 as u32 != 0 && flags & !REVEAL == 0;
-        trace.note(
-            "folder_select",
-            format!("view={} count={count} flags=0x{flags:X} supported={supported}", self.target.id),
-        );
         if !supported {
             return Err(E_NOTIMPL.into());
         }
