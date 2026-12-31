@@ -11,7 +11,6 @@ pub(super) struct NavLayout {
     pub(super) forward: bool,
     pub(super) reload: bool,
     pub(super) search_label: bool,
-    pub(super) filter: bool,
     pub(super) field_width: f32,
 }
 
@@ -20,15 +19,13 @@ impl NavLayout {
         let forward = width >= 432.;
         let reload = width >= 380.;
         let search_label = width >= 656.;
-        let filter = width >= 335.;
-        let icons = 3 + usize::from(forward) + usize::from(reload) + usize::from(filter);
+        let icons = 3 + usize::from(forward) + usize::from(reload);
         let search = if search_label { 96. } else { BUTTON_EDGE };
         let field_width = width - 16. - icons as f32 * BUTTON_EDGE - search;
         Self {
             forward,
             reload,
             search_label,
-            filter,
             field_width,
         }
     }

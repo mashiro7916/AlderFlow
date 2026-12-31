@@ -9,7 +9,6 @@ impl Browser {
         self.menu = None;
         let value = match &dialog {
             Modal::Address(p) => Some(self.panels[*p].tab().path.to_string_lossy().into_owned()),
-            Modal::Search(p) => Some(self.panels[*p].tab().query.clone()),
             Modal::Rename(path) => Some(title(path)),
             Modal::Create(_) => Some("新增資料夾".to_owned()),
             _ => None,
@@ -122,12 +121,6 @@ impl Browser {
                         return;
                     }
                 }
-            }
-            Modal::Search(p) => {
-                let t = self.panels[p].tab_mut();
-                t.query = v.trim().to_owned();
-                t.reset();
-                self.load(p, cx)
             }
             Modal::Rename(path) => {
                 if path.file_name().is_some_and(|n| n != v.as_str()) {

@@ -46,7 +46,7 @@ pub(super) fn listing(
     path: &Path,
     previous: Option<Arc<Archive>>,
     hidden: bool,
-    query: &str,
+    query: Option<&str>,
     cancel: &AtomicBool,
 ) -> (Result<Vec<Entry>, String>, Option<Arc<Archive>>) {
     let archive = match archive_for(path, previous) {

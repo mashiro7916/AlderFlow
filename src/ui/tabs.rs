@@ -8,6 +8,9 @@ pub(super) struct Tab {
     pub(super) path: PathBuf,
     pub(super) back: Vec<PathBuf>,
     pub(super) forward: Vec<PathBuf>,
+    // The checkbox is a draft until Enter. The submitted term is independent
+    // of subsequent edits, so refreshes cannot start a new search while typing.
+    pub(super) include_subfolders: bool,
     pub(super) query: String,
     pub(super) flat: bool,
     pub(super) flat_count: usize,
@@ -40,6 +43,7 @@ impl Tab {
             path,
             back: vec![],
             forward: vec![],
+            include_subfolders: false,
             query: String::new(),
             flat: false,
             flat_count: 0,
@@ -63,7 +67,7 @@ impl Tab {
         }
     }
     pub(super) fn has_locations(&self) -> bool {
-        self.flat || !self.query.is_empty()
+        self.flat || self.searching_subfolders()
     }
     pub(super) fn paths(&self) -> Vec<PathBuf> {
         self.selected
@@ -79,6 +83,8 @@ impl Tab {
         self.anchor = None;
     }
     pub(super) fn reset(&mut self) {
+        self.include_subfolders = false;
+        self.query.clear();
         self.entries = Default::default();
         self.filter_scroll = None;
         self.facet_start = 0;

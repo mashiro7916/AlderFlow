@@ -9,24 +9,15 @@ impl Browser {
         let pinned = c == Cmd::Pin && self.pins.contains(&t.path);
         let is_on = (c == Cmd::Split && !self.single)
             || (c == Cmd::Hidden && self.hidden)
-            || (c == Cmd::QuickFilter && t.entries.filtering());
+            || (c == Cmd::Search && t.entries.filtering());
         let enabled = match c {
-            Cmd::QuickFilter => t.entries.filtering() || t.error.is_none(),
-            Cmd::Search => t.archive.is_none(),
-            Cmd::Up => t.path.parent().is_some() || !t.query.is_empty(),
+            Cmd::Search => t.entries.filtering() || t.error.is_none(),
+            Cmd::Up => t.path.parent().is_some() || t.searching_subfolders(),
             Cmd::Back => !t.back.is_empty() || t.has_locations(),
             Cmd::Forward => !t.forward.is_empty(),
             _ => self.can(c),
         };
         let title = match c {
-            Cmd::QuickFilter if t.entries.filtering() => crate::tr!(
-                "清除快速篩選", "クイックフィルターを解除", "Clear quick filter"
-            ),
-            Cmd::QuickFilter => crate::tr!(
-                "快速篩選 · 直接輸入檔名或選擇副檔名",
-                "クイックフィルター · 名前を入力するか拡張子を選択",
-                "Quick filter · Type a name or choose an extension"
-            ),
             Cmd::Pin if pinned => {
                 glyph = "\u{e735}";
                 crate::tr!("移除收藏", "お気に入りから削除", "Remove from favorites")

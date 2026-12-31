@@ -77,13 +77,12 @@ impl Browser {
                     | Compress
                     | QueryLocks
                     | Explorer
-                    | Search
             )
         {
             return false;
         }
         match c {
-            QuickFilter => !self.space.visible && (t.entries.filtering() || t.error.is_none()),
+            Search => !self.space.visible && (t.entries.filtering() || t.error.is_none()),
             Flat => !archive && !self.space.visible && (t.flat || (t.error.is_none() && !t.busy)),
             CopyTree => !archive && !self.space.visible && t.flat && n > 0
                 && t.selected.iter().all(|&i| t.entries.get(i).is_some_and(|e| !e.dir)),
@@ -122,7 +121,7 @@ impl Browser {
             }
             Back => !t.back.is_empty() || t.has_locations(),
             Forward => !t.forward.is_empty(),
-            Up => t.path.parent().is_some() || !t.query.is_empty(),
+            Up => t.path.parent().is_some() || t.searching_subfolders(),
             Close => self.panels[self.active].tabs.len() > 1,
             Swap | OtherHere => !self.single,
             Paste | New => t.error.is_none() && !t.has_locations(),
@@ -148,17 +147,13 @@ impl Browser {
             QueryLocks => self.show_locks(self.tab().paths(), w, cx),
             Compress => self.prompt(Modal::Zip(self.tab().paths(), path), w, cx),
             Extract => self.choose_extraction(None, cx),
-            Up if self.tab().query.is_empty() => {
+            Up if !self.tab().searching_subfolders() => {
                 if let Some(up) = path.parent() {
                     self.navigate(p, up.to_owned(), cx)
                 }
             }
-            Up | ClearQuery => {
-                let t = self.tab_mut();
-                t.query.clear();
-                t.reset();
-                self.load(p, cx)
-            }
+            Back if self.tab().searching_subfolders() => self.clear_quick_filter(p, w, cx),
+            Up | ClearQuery => self.clear_quick_filter(p, w, cx),
             Back | Forward => self.history(c == Back, cx),
             Timeline | Undo => {
                 let confirm = c == Undo;
@@ -196,7 +191,6 @@ impl Browser {
                 }
                 self.prompt(Modal::Timeline { selected, confirm }, w, cx);
             }
-            QuickFilter => self.toggle_quick_filter(p, w, cx),
             CopyTree => self.choose_tree_copy(cx),
             Flat => self.toggle_flat(p, cx),
             FlatFolder => {
@@ -235,14 +229,14 @@ impl Browser {
                 )
             }
             Address => self.prompt(Modal::Address(p), w, cx),
-            Search => self.prompt(Modal::Search(p), w, cx),
+            Search => self.show_folder_search(p, w, cx),
             Tab => self.default_tab(path, cx),
             Close => self.close(p, self.panels[p].at, cx),
             New => self.prompt(Modal::Create(path), w, cx),
             Reload => {
                 if self.tab().archive.is_some() {
                     self.tab_mut().archive = None;
-                    self.tab_mut().reset();
+                    self.tab_mut().invalidate_rows();
                 }
                 self.devices(cx);
                 self.load(p, cx)

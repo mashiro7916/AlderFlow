@@ -11,6 +11,9 @@ pub(super) struct Listing {
 
 #[derive(Default)]
 struct Filter {
+    // Unlike the draft checkbox, this changes only on Enter or when leaving
+    // recursive results. A submitted search can have an empty name.
+    submitted: bool,
     text: String,
     extension: Option<String>,
     // Fold the names once per listing. Offsets and extension IDs keep the
@@ -212,7 +215,41 @@ impl Tab {
         self.scroll = UniformListScrollHandle::new();
     }
 
+    pub(super) fn searching_subfolders(&self) -> bool {
+        self.entries.filter.as_ref().is_some_and(|f| f.submitted)
+    }
+
+    fn pending_search(&self) -> bool {
+        self.include_subfolders && (!self.searching_subfolders()
+            || self.entries.filter_text().trim() != self.query)
+    }
+
+    fn submit_scope(&mut self) {
+        if let Some(f) = &mut self.entries.filter {
+            self.include_subfolders = true;
+            self.query = f.text.trim().to_owned();
+            f.submitted = true;
+            self.facet_start = 0;
+        }
+    }
+
+    pub(super) fn restore_folder_search(&mut self, text: String) {
+        self.set_filter_text(text);
+        if !self.flat {
+            self.submit_scope();
+        }
+    }
+
+    pub(super) fn clear_search_scope(&mut self) {
+        self.include_subfolders = false;
+        self.query.clear();
+        if let Some(f) = &mut self.entries.filter {
+            f.submitted = false;
+        }
+    }
+
     pub(super) fn close_filter(&mut self) {
+        self.clear_search_scope();
         if !self.entries.filtering() { return; }
         self.change_view(None, |list| list.filter = None);
         self.scroll = self.filter_scroll.take().unwrap_or_else(UniformListScrollHandle::new);
@@ -248,7 +285,7 @@ impl Browser {
                         }
                         cx.notify();
                     }
-                    InputEvent::Submit => this.focus_filter_results(p, false, w, cx),
+                    InputEvent::Submit => this.submit_folder_search(p, w, cx),
                     InputEvent::Cancel => this.clear_quick_filter(p, w, cx),
                 }
             }).detach();
@@ -259,7 +296,7 @@ impl Browser {
     // Editors belong to panes. The text, type restriction and projected rows
     // belong to tabs and survive switching panes, rescans and sorting.
     pub(super) fn sync_filter_inputs(&mut self, cx: &mut Cx) {
-        let placeholder = crate::tr!("輸入檔名篩選…", "名前で絞り込み…", "Filter by name…");
+        let placeholder = crate::tr!("搜尋檔案…", "ファイルを検索…", "Search files…");
         for p in 0..2 {
             let t = self.panels[p].tab();
             let changed = self.filter_owners[p] != t.id;
@@ -269,22 +306,67 @@ impl Browser {
         }
     }
 
-    pub(super) fn toggle_quick_filter(&mut self, p: usize, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn show_folder_search(&mut self, p: usize, w: &mut Window, cx: &mut Cx) {
         let tab = self.panels[p].tab_mut();
-        if tab.entries.filtering() {
-            self.clear_quick_filter(p, w, cx);
-            return;
+        if !tab.entries.filtering() {
+            tab.set_filter_text(String::new());
         }
-        tab.set_filter_text(String::new());
-        self.filter_inputs[p].update(cx, |e, cx| e.set(String::new(), cx));
+        // Ctrl+F always focuses the same editor, even when a filter is active.
+        self.filter_owners[p] = tab.id;
+        let text = tab.entries.filter_text().to_owned();
+        self.filter_inputs[p].update(cx, |e, cx| {
+            e.set(text, cx);
+            e.select_all_text(cx);
+        });
         self.filter_inputs[p].focus_handle(cx).focus(w, cx);
         cx.notify();
     }
 
+    pub(super) fn toggle_subfolders(&mut self, p: usize, w: &mut Window, cx: &mut Cx) {
+        let tab = self.panels[p].tab_mut();
+        if tab.flat || tab.archive.is_some() || !tab.entries.filtering() { return; }
+        self.active = p;
+        if tab.include_subfolders {
+            let reload = tab.searching_subfolders();
+            tab.clear_search_scope();
+            if reload {
+                // Invalidate the previous worker via load(), retaining both
+                // the draft text and the selected extension in the local view.
+                tab.invalidate_rows();
+                self.load(p, cx);
+            }
+        } else {
+            tab.include_subfolders = true;
+        }
+        self.filter_inputs[p].focus_handle(cx).focus(w, cx);
+        cx.notify();
+    }
+
+    fn submit_folder_search(&mut self, p: usize, w: &mut Window, cx: &mut Cx) {
+        let tab = self.panels[p].tab_mut();
+        if tab.archive.is_none() && !tab.flat && tab.entries.filtering()
+            && (tab.pending_search() || (tab.include_subfolders && tab.error.is_some()))
+        {
+            tab.submit_scope();
+            tab.invalidate_rows();
+            self.load(p, cx);
+        } else {
+            self.focus_filter_results(p, false, w, cx);
+        }
+    }
+
     pub(super) fn clear_quick_filter(&mut self, p: usize, w: &mut Window, cx: &mut Cx) {
-        self.panels[p].tab_mut().close_filter();
+        let tab = self.panels[p].tab_mut();
+        let reload = tab.searching_subfolders();
+        if reload {
+            tab.invalidate_rows();
+        }
+        tab.close_filter();
         self.filter_inputs[p].update(cx, |e, cx| e.set(String::new(), cx));
         self.activate(p, w, cx);
+        if reload {
+            self.load(p, cx);
+        }
     }
 
     pub(super) fn choose_extension(
@@ -299,7 +381,13 @@ impl Browser {
             }
         });
         tab.scroll = UniformListScrollHandle::new();
-        self.activate(p, w, cx);
+        if tab.pending_search() {
+            self.active = p;
+            self.filter_inputs[p].focus_handle(cx).focus(w, cx);
+            cx.notify();
+        } else {
+            self.activate(p, w, cx);
+        }
     }
 
     pub(super) fn focus_filter_results(

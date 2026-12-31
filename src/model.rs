@@ -116,10 +116,12 @@ pub(crate) fn file_kind(path: &Path, dir: bool) -> String {
     .into()
 }
 
+// None lists one directory. Some("") means the user explicitly submitted
+// a search without a name restriction (e.g. only an extension is selected).
 pub fn scan(
     dir: &Path,
     hidden: bool,
-    query: &str,
+    query: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<Vec<Entry>, String> {
     scan_entries(dir, hidden, query, cancel, false, |_| {}).map(|(items, _)| items)
@@ -134,20 +136,20 @@ pub(crate) fn scan_flat(
     cancel: &AtomicBool,
     progress: impl FnMut(&[Entry]),
 ) -> Result<(Vec<Entry>, usize), String> {
-    scan_entries(dir, hidden, query, cancel, true, progress)
+    scan_entries(dir, hidden, Some(query), cancel, true, progress)
 }
 
 fn scan_entries(
     dir: &Path,
     hidden: bool,
-    query: &str,
+    query: Option<&str>,
     cancel: &AtomicBool,
     flat: bool,
     mut progress: impl FnMut(&[Entry]),
 ) -> Result<(Vec<Entry>, usize), String> {
     const SEARCH_LIMIT: usize = 10_000;
-    let query = query.to_lowercase();
-    let recursive = flat || !query.is_empty();
+    let recursive = flat || query.is_some();
+    let query = query.unwrap_or_default().to_lowercase();
     let mut skipped = 0;
     let mut pending = vec![dir.to_path_buf()];
     let mut result = Vec::new();
@@ -189,7 +191,7 @@ fn scan_entries(
             let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
             if recursive && is_dir {
                 // Do not cross junctions, mount points or other reparse directories.
-                if !flat || attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+                if attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
                     pending.push(child.path());
                 }
                 if flat {

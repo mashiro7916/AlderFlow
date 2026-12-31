@@ -21,19 +21,12 @@ impl Browser {
             t.back.push(std::mem::replace(&mut t.path, path));
             t.forward.clear();
         }
-        t.query.clear();
         t.flat = flat;
         t.reset();
         self.load(p, cx);
     }
     pub(super) fn history(&mut self, back: bool, cx: &mut Cx) {
         let t = self.tab_mut();
-        if !t.query.is_empty() && back {
-            t.query.clear();
-            t.reset();
-            self.load(self.active, cx);
-            return;
-        }
         if back && t.flat {
             self.toggle_flat(self.active, cx);
             return;
@@ -47,7 +40,6 @@ impl Browser {
                 t.back.push(old)
             }
             t.flat = false;
-            t.query.clear();
             t.reset();
             self.load(self.active, cx);
         }

@@ -74,9 +74,7 @@ impl Browser {
         }
         for (i, t) in pane.tabs.iter().enumerate().skip(first).take(slots) {
             let active = i == pane.at;
-            let (glyph, color) = if t.entries.constrained() {
-                ("\u{e71c}", TEAL)
-            } else if !t.query.is_empty() {
+            let (glyph, color) = if t.entries.constrained() || !t.query.is_empty() {
                 ("\u{e721}", TEAL)
             } else if t.flat {
                 ("\u{e8fd}", TEAL)
@@ -184,7 +182,6 @@ impl Browser {
             })
             .child(location)
             .child(self.button(p, Cmd::Pin, false, cx))
-            .when(layout.filter, |d| d.child(self.button(p, Cmd::QuickFilter, false, cx)))
             .child(self.button(p, Cmd::Search, layout.search_label, cx))
     }
 
@@ -297,13 +294,10 @@ impl Browser {
         if t.flat {
             let skipped = t.flat_skipped;
             let label = crate::tr!("平面檢視", "フラット表示", "Flat view");
-            let summary = if skipped > 0 {
+            let caption = if skipped > 0 {
                 crate::tf!("已略過 {skipped} 項", "{skipped} 件をスキップ", "{skipped} skipped")
             } else {
                 crate::tr!("含子資料夾中的檔案", "サブフォルダー内のファイルを含む", "Files in all subfolders").to_owned()
-            };
-            let caption = if t.query.is_empty() { summary } else {
-                format!("{}  ·  {summary}", t.query)
             };
             let exit = crate::tr!("結束平面檢視", "フラット表示を終了", "Exit flat view");
             pane = pane.child(
@@ -320,7 +314,6 @@ impl Browser {
                     .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(label))
                     .child(minor(caption).flex_1().min_w_0()
                         .when(skipped > 0, |d| d.text_color(rgb(RED))))
-                    .when(!t.query.is_empty(), |d| d.child(self.button(p, Cmd::ClearQuery, false, cx)))
                     .child(
                         line()
                             .id(("exit-flat", p))
@@ -339,30 +332,6 @@ impl Browser {
                                 this.act(Cmd::Flat, w, cx);
                             })),
                     ),
-            );
-        } else if !t.query.is_empty() {
-            let q = if t.entries.total() == 10000 {
-                crate::tr!("已達 10,000 筆上限", "上限の 10,000 件に到達", "10,000 result limit reached")
-            } else {
-                crate::tr!("含子資料夾", "サブフォルダーを含む", "Including subfolders")
-            };
-            pane = pane.child(
-                line()
-                    .px_3()
-                    .h(px(34.))
-                    .flex_shrink_0()
-                    .bg(rgb(MINT))
-                    .gap_2()
-                    .child(icon("\u{e721}", TEAL, 14.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.))
-                            .child(format!("{}   ·   {q}", t.query)),
-                    )
-                    .child(self.button(p, Cmd::ClearQuery, false, cx)),
             );
         }
         if t.entries.filtering() {
@@ -440,27 +409,16 @@ impl Browser {
                     Some(err.clone()),
                     Some(Cmd::Reload),
                 )
-            } else if t.entries.constrained() {
-                (
-                    "\u{e71c}",
-                    crate::tr!("沒有符合篩選條件的項目", "条件に一致する項目がありません", "No matching items"),
-                    Some(crate::tr!(
-                        "試試其他檔名或副檔名，或按 Esc 清除篩選。",
-                        "名前や拡張子を変更するか、Esc で条件を解除してください。",
-                        "Try another name or extension, or press Esc to clear the filter."
-                    ).into()),
-                    Some(Cmd::QuickFilter),
-                )
-            } else if !t.query.is_empty() {
+            } else if t.entries.constrained() || !t.query.is_empty() {
                 (
                     "\u{e721}",
                     crate::tr!("找不到符合的項目", "一致する項目がありません", "No matching items"),
                     Some(crate::tr!(
-                        "試試較短的檔名或其他關鍵字",
-                        "短いファイル名や別のキーワードをお試しください",
-                        "Try a shorter file name or a different keyword"
+                        "試試其他檔名或副檔名，或按 Esc 結束搜尋。",
+                        "名前や拡張子を変更するか、Esc で検索を終了してください。",
+                        "Try another name or extension, or press Esc to close search."
                     ).into()),
-                    Some(Cmd::Search),
+                    Some(Cmd::ClearQuery),
                 )
             } else if t.flat {
                 ("\u{e8fd}", crate::tr!("沒有可顯示的檔案", "表示できるファイルはありません", "No files to display"), None, None)
@@ -502,9 +460,7 @@ impl Browser {
             if let Some(cmd) = action {
                 let (symbol, (_, title), key) = desc(cmd);
                 let caption = match cmd {
-                    Cmd::QuickFilter => crate::tr!("清除篩選", "フィルターを解除", "Clear filter"),
                     Cmd::Reload => crate::tr!("重新讀取", "再読み込み", "Reload"),
-                    Cmd::Search => crate::tr!("修改搜尋", "検索条件を変更", "Edit search"),
                     _ => title,
                 };
                 state = state.child(

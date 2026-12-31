@@ -9,7 +9,10 @@ impl Browser {
             return;
         }
         tab.flat = !tab.flat;
-        tab.reset();
+        // Flat mode supplies its own traversal. Keep the live name/type
+        // restrictions but discard any separately submitted recursive query.
+        tab.clear_search_scope();
+        tab.invalidate_rows();
         self.load(p, cx);
     }
 
@@ -132,7 +135,7 @@ impl Browser {
         let (id, path, query, col, desc, hidden) = (
             tab.id,
             tab.path.clone(),
-            tab.query.clone(),
+            tab.searching_subfolders().then(|| tab.query.clone()),
             tab.sort,
             tab.desc,
             self.hidden,
@@ -176,7 +179,7 @@ impl Browser {
                 let limit = if preview { 4096 } else { 0 };
                 let mut sent = 0;
                 let mut last = std::time::Instant::now();
-                let data = model::scan_flat(&path, hidden, &query, &cancel, |entries| {
+                let data = model::scan_flat(&path, hidden, "", &cancel, |entries| {
                     if entries.len() != 64 && last.elapsed().as_millis() < 100 {
                         return;
                     }
@@ -195,7 +198,7 @@ impl Browser {
                 }
                 (data, None)
             } else {
-                archive_ui::listing(&path, cached, hidden, &query, &cancel)
+                archive_ui::listing(&path, cached, hidden, query.as_deref(), &cancel)
             };
             if !cancel.load(Ordering::Relaxed) {
                 if let Ok(entries) = &mut data {
@@ -235,6 +238,9 @@ impl Browser {
                     }
                     tab.space = space;
                     tab.archive = archive;
+                    if tab.archive.is_some() {
+                        tab.clear_search_scope();
+                    }
                     match result {
                         Ok(entries) => tab.replace(entries),
                         Err(e) => {

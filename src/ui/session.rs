@@ -47,6 +47,8 @@ pub(super) struct SavedTab {
     flat: bool,
     #[serde(default)]
     query: String,
+    #[serde(default)]
+    recursive: bool,
 }
 
 impl SavedTab {
@@ -58,6 +60,7 @@ impl SavedTab {
             layout: tab.layout,
             flat: tab.flat,
             query: tab.query.clone(),
+            recursive: tab.searching_subfolders(),
         }
     }
 
@@ -68,7 +71,10 @@ impl SavedTab {
     pub(super) fn restore(self) -> Tab {
         let mut tab = restored_tab(&self.path, self.layout, (self.sort, self.desc));
         tab.flat = self.flat;
-        tab.query = self.query;
+        // Previous workspace files saved only the text, including in flat view.
+        if self.recursive || !self.query.is_empty() {
+            tab.restore_folder_search(self.query);
+        }
         tab
     }
 }

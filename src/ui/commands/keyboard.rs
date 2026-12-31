@@ -97,7 +97,7 @@ impl Browser {
                 cx.stop_propagation();
                 return;
             }
-            if !m.alt && (k == "tab" || k == "f5" || (m.control && matches!(k.as_str(), "g" | "f" | "l" | "w" | "t"))) {
+            if !m.alt && (k == "tab" || k == "f5" || (m.control && matches!(k.as_str(), "f" | "l" | "w" | "t"))) {
                 self.activate(p, w, cx);
             } else {
                 return;
@@ -136,7 +136,6 @@ impl Browser {
             (true, false, true, "n") => New,
             (true, false, true, "l") => Flat,
             (true, false, false, "l") => Address,
-            (true, false, false, "g") => QuickFilter,
             (true, false, false, "f") => Search,
             (true, false, false, "t") => Tab,
             (true, false, false, "w") => Close,
@@ -174,8 +173,6 @@ impl Browser {
             (false, false, _, "escape") => {
                 if self.tab().entries.filtering() {
                     self.clear_quick_filter(p, w, cx);
-                } else if !self.tab().query.is_empty() {
-                    self.act(ClearQuery, w, cx)
                 } else if self.tab().flat && self.tab().selected.is_empty() {
                     self.act(Flat, w, cx)
                 } else {

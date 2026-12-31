@@ -190,17 +190,6 @@ impl Browser {
                 (crate::tr!("壓縮成 ZIP", "ZIP に圧縮", "Compress to ZIP"), crate::tr!("建立 ZIP", "ZIP を作成", "Create ZIP"), "\u{f012}")
             }
             Modal::Address(_) => return div(),
-            Modal::Search(p) => {
-                source = Some((crate::tr!("搜尋範圍", "検索範囲", "Search in"), self.panels[*p].tab().path.display().to_string()));
-                input_label = Some(if self.panels[*p].tab().flat {
-                    crate::tr!("檔案名稱（平面檢視）", "ファイル名（フラット表示）", "File name in flat view")
-                } else { crate::tr!(
-                    "檔案或資料夾名稱（包含子資料夾）",
-                    "ファイル名またはフォルダー名（サブフォルダーを含む）",
-                    "File or folder name (including subfolders)"
-                ) });
-                (crate::tr!("搜尋目前資料夾", "現在のフォルダーを検索", "Search this folder"), crate::tr!("搜尋", "検索", "Search"), "\u{e721}")
-            }
             Modal::Rename(path) => {
                 source = Some((crate::tr!("原始名稱", "元の名前", "Original name"), title(path)));
                 input_label = Some(crate::tr!("新名稱", "新しい名前", "New name"));

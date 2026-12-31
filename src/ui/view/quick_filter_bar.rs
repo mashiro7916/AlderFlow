@@ -1,4 +1,4 @@
-//! Filter controls stay inside their pane. Render one page of extensions only.
+//! One inline search field per pane. Render only the visible page of file types.
 use super::*;
 
 impl Browser {
@@ -7,12 +7,23 @@ impl Browser {
         let id = t.id;
         let shown = t.entries.len();
         let total = t.entries.total();
-        let label = crate::tr!("快速篩選", "クイックフィルター", "Quick filter");
-        let help = crate::tr!(
-            "篩選已載入的檔名。Enter 回到清單，Esc 清除篩選。",
-            "読み込み済みの名前を絞り込みます。Enter で一覧に戻り、Esc で解除します。",
-            "Filter loaded names. Enter returns to the list. Esc clears the filter."
-        );
+        let allow_scope = !t.flat && t.archive.is_none();
+        let recursive = allow_scope && t.include_subfolders;
+        let draft = t.entries.filter_text().trim();
+        let narrow = allow_scope && width < 480.;
+        let help = if recursive {
+            crate::tr!(
+                "按 Enter 搜尋目前資料夾及子資料夾，按 Esc 結束搜尋。",
+                "Enter でサブフォルダーも検索し、Esc で検索を終了します。",
+                "Press Enter to search this folder and its subfolders. Esc closes search."
+            )
+        } else {
+            crate::tr!(
+                "輸入檔名即時篩選清單。按 Enter 移到結果，按 Esc 結束搜尋。",
+                "名前を入力して一覧を絞り込みます。Enter で結果へ移動し、Esc で検索を終了します。",
+                "Type to filter the current list. Enter moves to results. Esc closes search."
+            )
+        };
         let editor = line()
             .id(("quick-filter-field", p))
             .flex_1().min_w_0().h(px(32.)).gap_2().px_2()
@@ -24,35 +35,79 @@ impl Browser {
                 this.active = p;
                 cx.notify();
             }))
-            .child(line().id(("quick-filter-help", p)).gap_1().flex_shrink_0()
+            .child(line().id(("quick-filter-help", p)).flex_shrink_0()
                 .tooltip(tip(help))
-                .child(icon("\u{e71c}", TEAL, 14.))
-                .when(width >= 540., |d| d.child(minor(label).text_color(rgb(TEAL)))))
+                .child(icon("\u{e721}", TEAL, 14.)))
             .child(div().min_w_0().flex_1().overflow_hidden().child(self.filter_inputs[p].clone()));
         let close = line()
             .id(("quick-filter-close", p))
             .size(px(26.)).flex_shrink_0().rounded_md().justify_center().cursor_pointer()
             .hover(|d| d.bg(rgb(HOVER)))
-            .tooltip(tip(crate::tr!(
-                "清除篩選　Esc", "フィルターを解除　Esc", "Clear filter   Esc"
-            )))
+            .tooltip(tip(crate::tr!("結束搜尋　Esc", "検索を終了　Esc", "Close search   Esc")))
             .child(icon("\u{e711}", SECONDARY, 12.))
             .on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 this.clear_quick_filter(p, w, cx);
             }));
-        let field = line().w_full().gap_2()
-            .child(editor)
-            .child(minor(format!("{shown} / {total}"))
+        let scope = || {
+            line()
+                .id(("search-subfolders", p))
+                .h(px(26.)).min_w_0().gap_1().px_1().rounded_md()
+                .cursor_pointer().hover(|d| d.bg(rgb(HOVER)))
+                .tooltip(tip(crate::tr!(
+                    "勾選後按 Enter 才會搜尋子資料夾。取消勾選可回到目前資料夾。",
+                    "オンにして Enter を押すとサブフォルダーも検索します。オフにすると現在のフォルダーに戻ります。",
+                    "Check and press Enter to search subfolders. Uncheck to return to this folder."
+                )))
+                .child(line().size(px(15.)).flex_shrink_0().justify_center()
+                    .rounded(px(3.)).border_1()
+                    .border_color(rgb(if recursive { TEAL } else { CONTROL }))
+                    .bg(rgb(if recursive { TEAL } else { PAPER }))
+                    .when(recursive, |d| d.child(icon("\u{e73e}", PAPER, 11.))))
+                .child(minor(crate::tr!("包含子資料夾", "サブフォルダーを含む", "Include subfolders"))
+                    .min_w_0().text_color(rgb(INK)))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    cx.stop_propagation();
+                    if this.panels[p].tab().id == id {
+                        this.toggle_subfolders(p, w, cx);
+                    }
+                }))
+        };
+        let count = || {
+            minor(format!("{shown} / {total}"))
                 .id(("quick-filter-count", p)).flex_shrink_0().font_family("Segoe UI")
+                .max_w(px((width * 0.28).clamp(54., 130.)))
                 .tooltip(tip(crate::tf!(
                     "顯示 {shown} 項，共載入 {total} 項",
                     "読み込み済み {total} 件のうち {shown} 件を表示",
                     "Showing {shown} of {total} loaded items"
-                ))))
+                )))
+        };
+        let field = line().w_full().gap_2()
+            .child(editor)
+            .when(allow_scope && !narrow, |d| d.child(scope()))
+            .when(!narrow, |d| d.child(count()))
             .child(close);
-
         let mut bar = div().w_full().flex_shrink_0().px_2().py_1().bg(rgb(SUBTLE)).child(field);
+        if narrow {
+            bar = bar.child(line().w_full().gap_1().mt_1()
+                .child(scope()).child(div().flex_1().min_w_0()).child(count()));
+        }
+        if recursive {
+            let status = if !t.searching_subfolders() || draft != t.query.as_str() {
+                crate::tr!("按 Enter 搜尋子資料夾", "Enter でサブフォルダーも検索", "Press Enter to search subfolders")
+            } else if t.busy {
+                crate::tr!("正在搜尋子資料夾…", "サブフォルダーを検索中…", "Searching subfolders…")
+            } else if t.error.is_some() {
+                crate::tr!("搜尋失敗", "検索に失敗しました", "Search failed")
+            } else if total == 10_000 {
+                crate::tr!("已達 10,000 筆上限", "上限の 10,000 件に到達", "10,000 result limit reached")
+            } else {
+                crate::tr!("結果包含子資料夾", "サブフォルダーを含む検索結果", "Results include subfolders")
+            };
+            bar = bar.child(minor(status).id(("search-scope-status", p))
+                .w_full().pt_1().tooltip(tip(status)));
+        }
         let facets = t.entries.facets();
         let active = t.entries.extension();
         if facets.is_empty() && active.is_none() {
@@ -71,7 +126,7 @@ impl Browser {
         let slice = &facets[start..end];
         let pinned = active.filter(|&key| !slice.iter().any(|(s, _)| s == key));
         let slots = 1 + slice.len() + usize::from(pinned.is_some());
-        let chip_width = (budget / slots as f32 - 4.).clamp(48., 112.);
+        let chip_width = (budget / slots as f32 - 4.).clamp(32., 112.);
         let chip = |key: Option<&str>, count: usize, slot: usize| {
             let selected = active == key;
             let value = key.map(str::to_owned);
