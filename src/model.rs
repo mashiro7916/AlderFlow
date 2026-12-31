@@ -13,7 +13,8 @@ use windows::{
     Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
         Storage::FileSystem::{
-            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, GetDiskFreeSpaceExW, GetDriveTypeW,
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT,
+            GetDiskFreeSpaceExW, GetDriveTypeW,
             GetLogicalDrives, GetVolumeInformationW,
         },
         System::{
@@ -121,15 +122,39 @@ pub fn scan(
     query: &str,
     cancel: &AtomicBool,
 ) -> Result<Vec<Entry>, String> {
+    scan_entries(dir, hidden, query, cancel, false, |_| {}).map(|(items, _)| items)
+}
+
+/// A flat view represents a directory tree, not a limited search result page.
+/// The callback borrows each growing snapshot; only a small preview needs copying.
+pub(crate) fn scan_flat(
+    dir: &Path,
+    hidden: bool,
+    query: &str,
+    cancel: &AtomicBool,
+    progress: impl FnMut(&[Entry]),
+) -> Result<(Vec<Entry>, usize), String> {
+    scan_entries(dir, hidden, query, cancel, true, progress)
+}
+
+fn scan_entries(
+    dir: &Path,
+    hidden: bool,
+    query: &str,
+    cancel: &AtomicBool,
+    flat: bool,
+    mut progress: impl FnMut(&[Entry]),
+) -> Result<(Vec<Entry>, usize), String> {
     const SEARCH_LIMIT: usize = 10_000;
     let query = query.to_lowercase();
-    let recursive = !query.is_empty();
+    let recursive = flat || !query.is_empty();
+    let mut skipped = 0;
     let mut pending = vec![dir.to_path_buf()];
     let mut result = Vec::new();
 
-    while let Some(current) = pending.pop() {
+    'folders: while let Some(current) = pending.pop() {
         if cancel.load(AtomicOrdering::Relaxed) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
         let children = match fs::read_dir(&current) {
             Ok(children) => children,
@@ -137,16 +162,25 @@ pub fn scan(
                 return Err(crate::tf!("無法開啟「{}」：{err}", "「{}」を開けません。{err}", "Could not open “{}”. {err}", dir.display()));
             }
             // A protected subtree should not hide results from accessible siblings.
-            Err(_) => continue,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
         };
         for child in children {
             if cancel.load(AtomicOrdering::Relaxed) {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), 0));
             }
-            let Ok(child) = child else { continue };
+            let Ok(child) = child else {
+                skipped += 1;
+                continue;
+            };
             // DirEntry::metadata does not follow links. Windows treats directory
             // junctions and symlinks as name-surrogate reparse points.
-            let Ok(meta) = child.metadata() else { continue };
+            let Ok(meta) = child.metadata() else {
+                skipped += 1;
+                continue;
+            };
             let attrs = meta.file_attributes();
             let is_hidden = attrs & FILE_ATTRIBUTE_HIDDEN.0 != 0;
             if (!hidden && is_hidden) || (recursive && meta.file_type().is_symlink()) {
@@ -154,10 +188,16 @@ pub fn scan(
             }
             let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
             if recursive && is_dir {
-                pending.push(child.path());
+                // Do not cross junctions, mount points or other reparse directories.
+                if !flat || attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+                    pending.push(child.path());
+                }
+                if flat {
+                    continue;
+                }
             }
             let name = child.file_name().to_string_lossy().into_owned();
-            if recursive && !name.to_lowercase().contains(&query) {
+            if !query.is_empty() && !name.to_lowercase().contains(&query) {
                 continue;
             }
             // Never reconstruct a filesystem path from the lossy display name.
@@ -173,12 +213,14 @@ pub fn scan(
                 modified,
                 date: local_date(modified),
             });
-            if recursive && result.len() == SEARCH_LIMIT {
-                return Ok(result);
+            if flat {
+                progress(&result);
+            } else if recursive && result.len() == SEARCH_LIMIT {
+                break 'folders;
             }
         }
     }
-    Ok(result)
+    Ok((result, skipped))
 }
 
 // Cache UTF-16 names once per sort, instead of allocating in every comparison.
@@ -199,29 +241,49 @@ impl PartialOrd for LogicalName {
     }
 }
 
-pub fn sort(items: &mut [Entry], column: usize, descending: bool) {
-    let key = |item: &Entry| {
-        let number = match column {
-            1 => item.size,
-            2 => item.modified,
-            _ => 0,
-        };
-        let kind = if column == 3 {
-            item.kind.to_lowercase()
-        } else {
-            String::new()
-        };
-        let name = item
-            .path
-            .file_name()
-            .unwrap_or_else(|| OsStr::new(&item.name));
-        (number, kind, LogicalName(wide(name)))
+fn sort_key(item: &Entry, column: usize) -> (u64, String, LogicalName) {
+    let number = match column {
+        1 => item.size,
+        2 => item.modified,
+        _ => 0,
     };
+    let kind = if column == 3 {
+        item.kind.to_lowercase()
+    } else {
+        String::new()
+    };
+    let name = item.path.file_name().unwrap_or_else(|| OsStr::new(&item.name));
+    (number, kind, LogicalName(wide(name)))
+}
+
+pub fn sort(items: &mut [Entry], column: usize, descending: bool) {
     // Reverse only the column key. Folders remain first in both directions.
     if descending {
-        items.sort_by_cached_key(|item| (!item.dir, Reverse(key(item))));
+        items.sort_by_cached_key(|item| (!item.dir, Reverse(sort_key(item, column))));
     } else {
-        items.sort_by_cached_key(|item| (!item.dir, key(item)));
+        items.sort_by_cached_key(|item| (!item.dir, sort_key(item, column)));
+    }
+}
+
+/// Sorting an already loaded tree requires neither another directory walk nor
+/// copying every path and display string. The worker only needs the sort keys.
+pub(crate) fn flat_order(
+    entries: &[Entry],
+    column: usize,
+    descending: bool,
+) -> impl FnOnce() -> Vec<usize> + Send + use<> {
+    let keys: Vec<_> = entries.iter().map(|entry| sort_key(entry, column)).collect();
+    move || {
+        let mut order: Vec<_> = (0..keys.len()).collect();
+        order.sort_by(|&a, &b| {
+            let cmp = keys[a].cmp(&keys[b]);
+            if descending { cmp.reverse() } else { cmp }
+        });
+        let mut targets = vec![0; order.len()];
+        for (new, old) in order.into_iter().enumerate() {
+            targets[old] = new;
+        }
+        targets
     }
 }
 

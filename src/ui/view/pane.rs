@@ -76,6 +76,8 @@ impl Browser {
             let active = i == pane.at;
             let (glyph, color) = if !t.query.is_empty() {
                 ("\u{e721}", TEAL)
+            } else if t.flat {
+                ("\u{e8fd}", TEAL)
             } else if t.archive.is_some() {
                 ("\u{f012}", GOLD)
             } else {
@@ -137,7 +139,7 @@ impl Browser {
                             })),
                     )
                 });
-            let blocked = t.archive.is_some() || t.busy || t.error.is_some();
+            let blocked = t.flat || t.archive.is_some() || t.busy || t.error.is_some();
             bar = bar.child(self.file_target(tab, p, &t.path, Place::Tab(t.id), blocked, cx));
         }
         if later {
@@ -236,7 +238,7 @@ impl Browser {
                         let t = this.tab_mut();
                         t.desc = if t.sort == i { !t.desc } else { i == 2 };
                         t.sort = i;
-                        this.load(p, cx)
+                        this.sort_listing(p, cx)
                     })),
             )
         }
@@ -289,7 +291,53 @@ impl Browser {
         if let Some(index) = &t.archive {
             pane = pane.child(self.archive_bar(p, index, cx));
         }
-        if !t.query.is_empty() {
+        if t.flat {
+            let skipped = t.flat_skipped;
+            let label = crate::tr!("平面檢視", "フラット表示", "Flat view");
+            let summary = if skipped > 0 {
+                crate::tf!("已略過 {skipped} 項", "{skipped} 件をスキップ", "{skipped} skipped")
+            } else {
+                crate::tr!("含子資料夾中的檔案", "サブフォルダー内のファイルを含む", "Files in all subfolders").to_owned()
+            };
+            let caption = if t.query.is_empty() { summary } else {
+                format!("{}  ·  {summary}", t.query)
+            };
+            let exit = crate::tr!("結束平面檢視", "フラット表示を終了", "Exit flat view");
+            pane = pane.child(
+                line()
+                    .id(("flat-summary", p))
+                    .px_2()
+                    .h(px(34.))
+                    .flex_shrink_0()
+                    .bg(rgb(MINT))
+                    .text_color(rgb(TEAL))
+                    .gap_2()
+                    .tooltip(tip(format!("{label}  ·  {caption}\n{}", t.path.display())))
+                    .child(icon("\u{e8fd}", TEAL, 14.))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(label))
+                    .child(minor(caption).flex_1().min_w_0()
+                        .when(skipped > 0, |d| d.text_color(rgb(RED))))
+                    .when(!t.query.is_empty(), |d| d.child(self.button(p, Cmd::ClearQuery, false, cx)))
+                    .child(
+                        line()
+                            .id(("exit-flat", p))
+                            .h(px(26.))
+                            .px_2()
+                            .gap_1()
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .rounded_md()
+                            .hover(|d| d.bg(rgb(PAPER)))
+                            .tooltip(tip(format!("{exit}   Ctrl+Shift+L")))
+                            .child(icon("\u{e8b7}", TEAL, 14.))
+                            .when(width >= 455., |d| d.child(div().text_size(px(12.)).child(exit)))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.activate(p, w, cx);
+                                this.act(Cmd::Flat, w, cx);
+                            })),
+                    ),
+            );
+        } else if !t.query.is_empty() {
             let q = if total == 10000 {
                 crate::tr!("已達 10,000 筆上限", "上限の 10,000 件に到達", "10,000 result limit reached")
             } else {
@@ -354,7 +402,7 @@ impl Browser {
                     });
                 }),
             );
-        let blocked = t.archive.is_some() || t.busy || t.error.is_some();
+        let blocked = t.flat || t.archive.is_some() || t.busy || t.error.is_some();
         content = self.file_target(content, p, &t.path, Place::Pane, blocked, cx);
         if total == 0 {
             let (glyph, message, note, action) = if t.busy {
@@ -377,6 +425,8 @@ impl Browser {
                     ).into()),
                     Some(Cmd::Search),
                 )
+            } else if t.flat {
+                ("\u{e8fd}", crate::tr!("沒有可顯示的檔案", "表示できるファイルはありません", "No files to display"), None, None)
             } else if t.archive.is_some() {
                 ("\u{f012}", crate::tr!("這裡沒有檔案", "ここにファイルはありません", "No files here"), None, None)
             } else {
@@ -446,7 +496,7 @@ impl Browser {
             let mode = t.mode();
             let cols = mode.cols(width);
             let list = uniform_list(
-                format!("items-{}-{mode:?}-{cols}", t.id),
+                format!("items-{}-{mode:?}-{cols}-{}", t.id, t.has_locations()),
                 total.div_ceil(cols),
                 cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
                     this.gallery_rows(p, width, range, win, cx)
@@ -487,7 +537,10 @@ impl Browser {
         if let Some(rect) = self.marquee_box(p) {
             content = content.child(rect);
         }
-        let stats = if t.busy {
+        let stats = if t.busy && t.flat {
+            let n = t.flat_count;
+            crate::tf!("讀取中 · {n} 個檔案", "読み込み中 · {n} ファイル", "Loading · {n} files")
+        } else if t.busy {
             crate::tr!("讀取中…", "読み込み中…", "Loading…").into()
         } else if t.error.is_some() {
             crate::tr!("無法讀取", "読み込み失敗", "Can’t read").into()

@@ -11,6 +11,9 @@ impl Browser {
         cx.notify();
     }
     pub(in crate::ui) fn navigate(&mut self, p: usize, path: PathBuf, cx: &mut Cx) {
+        self.navigate_in_mode(p, path, false, cx);
+    }
+    pub(super) fn navigate_in_mode(&mut self, p: usize, path: PathBuf, flat: bool, cx: &mut Cx) {
         self.space.visible = false;
         self.active = p;
         let t = self.tab_mut();
@@ -19,6 +22,7 @@ impl Browser {
             t.forward.clear();
         }
         t.query.clear();
+        t.flat = flat;
         t.reset();
         self.load(p, cx);
     }
@@ -30,6 +34,10 @@ impl Browser {
             self.load(self.active, cx);
             return;
         }
+        if back && t.flat {
+            self.toggle_flat(self.active, cx);
+            return;
+        }
         let to = if back { t.back.pop() } else { t.forward.pop() };
         if let Some(path) = to {
             let old = std::mem::replace(&mut t.path, path);
@@ -38,6 +46,7 @@ impl Browser {
             } else {
                 t.back.push(old)
             }
+            t.flat = false;
             t.query.clear();
             t.reset();
             self.load(self.active, cx);

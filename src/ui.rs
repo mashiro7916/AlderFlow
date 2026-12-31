@@ -44,6 +44,8 @@ mod renamer;
 use renamer::BatchPanel;
 mod commands;
 mod frequent;
+mod tags;
+mod workspaces;
 mod integration_ui;
 mod marquee;
 mod smart_paste;
@@ -93,6 +95,8 @@ enum Modal {
     FolderTree(Entity<view::folder_tree::FolderTree>),
     Settings,
     Frequent(Arc<frequent::Ranking>),
+    Workspaces,
+    Tags(tags::Panel),
     Locks,
     Extract(Extraction),
     ClearHistory,
@@ -130,6 +134,12 @@ enum Cmd {
     Undo,
     Collect,
     ToggleFrequent,
+    Workspaces,
+    BrowseTags,
+    EditTags,
+    Flat,
+    FlatFolder,
+    CopyTree,
     ShowBasket,
     Back,
     Forward,
@@ -164,6 +174,7 @@ enum Cmd {
 }
 // Route single and batch changes through the same serial worker.
 pub(crate) enum Work {
+    CopyTree { paths: Vec<PathBuf>, root: PathBuf, dest: PathBuf },
     Extract(Extraction),
     ClearHistory,
     Undo(u64),
@@ -200,6 +211,8 @@ struct Browser {
     hidden: bool,
     pins: Vec<PathBuf>,
     frequent_files: frequent::SavedFiles,
+    tags: tags::Tags,
+    workspaces: workspaces::WorkspaceState,
     places: Places,
     drives: Places,
     focus: FocusHandle,
@@ -316,6 +329,8 @@ impl Browser {
             hidden: s.hidden,
             pins: s.pinned_paths(),
             frequent_files: s.frequent_files(),
+            tags: tags::Tags::load(s.prefs.tags_enabled),
+            workspaces: Default::default(),
             places,
             drives: vec![],
             focus,

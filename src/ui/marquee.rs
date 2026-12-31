@@ -26,7 +26,7 @@ impl Grid {
         let cols = mode.cols(width);
         let cell = ((width - 18.) / cols as f32).floor();
         let row = if mode == LayoutMode::Details {
-            if tab.query.is_empty() { 34. } else { 50. }
+            if tab.has_locations() { 50. } else { 34. }
         } else {
             mode.edge() + 53.
         };

@@ -33,7 +33,8 @@ impl Drives {
     fn file(work: &Work) -> Self {
         let mask =
             match work {
-                Work::Shell(Job::Copy(files, to) | Job::Move(files, to))
+                Work::CopyTree { paths: files, dest: to, .. }
+                | Work::Shell(Job::Copy(files, to) | Job::Move(files, to))
                 | Work::Archive(files, to) => Self::paths(files) | Self::of(to),
                 Work::Shell(Job::Recycle(files)) => Self::paths(files),
                 Work::Shell(Job::Rename(file, _) | Job::NewFolder(file, _))
@@ -111,6 +112,10 @@ pub(super) struct FileTicket {
 impl FileTicket {
     fn new(work: Work, plan: Option<space_app::Task>) -> Self {
         let label = match &work {
+            Work::CopyTree { paths, dest, .. } => crate::tf!(
+                "保留結構複製 {} 個檔案至 {}", "階層を保ち {} ファイルを {} にコピー",
+                "Copy {} files with folders to {}", paths.len(), dest.display()
+            ),
             Work::Shell(Job::Copy(f, to)) => crate::tf!("複製 {} 項至 {}", "{} 件を {} にコピー", "Copy {} items to {}", f.len(), to.display()),
             Work::Shell(Job::Move(f, to)) => crate::tf!("移動 {} 項至 {}", "{} 件を {} に移動", "Move {} items to {}", f.len(), to.display()),
             Work::Shell(Job::Recycle(f)) => crate::tf!(

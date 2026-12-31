@@ -55,6 +55,7 @@ use windows::{
 };
 
 mod file_progress;
+pub(crate) mod flat_copy;
 pub use file_progress::FileProgress;
 
 pub enum Job {
@@ -179,7 +180,18 @@ fn execute(
     entries: &[Arc<Entry>],
     control: Option<Arc<FileProgress>>,
 ) -> Result<String, String> {
+    execute_with_tree(job, entries, control, None)
+}
+
+fn execute_with_tree(
+    job: Job,
+    entries: &[Arc<Entry>],
+    control: Option<Arc<FileProgress>>,
+    tree: Option<flat_copy::Targets>,
+) -> Result<String, String> {
     let _sta = Apartment::enter()?;
+    // Release cached Shell folder interfaces before leaving the COM apartment.
+    let mut tree = tree;
     let operation: IFileOperation =
         unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER) }
             .map_err(shell_error)?;
@@ -211,9 +223,19 @@ fn execute(
             }
             let target = item(&destination)?;
             let actual_target = canonical(&destination)?;
+            if tree.is_some() {
+                flags |= FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
+            }
             for (index, path) in paths.iter().enumerate() {
                 report.checkpoint().map_err(shell_error)?;
                 let sink = progress(index);
+                if let Some(layout) = tree.as_mut() {
+                    let folder = layout.for_file(path)?;
+                    let source = item(path)?;
+                    unsafe { operation.CopyItem(&source, &folder, PCWSTR::null(), sink.as_ref()) }
+                        .map_err(shell_error)?;
+                    continue;
+                }
                 let parent = canonical(source_parent(path)?)?;
                 if same_path(&parent, &actual_target) {
                     if moving {

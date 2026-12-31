@@ -21,12 +21,58 @@ pub(super) struct Session {
 pub(super) fn settings_file() -> Option<PathBuf> {
     crate::storage::data_dir().map(|dir| dir.join("session.json"))
 }
-fn encoded(p: &Path) -> Vec<u16> {
+pub(super) fn encoded(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().collect()
 }
-fn decoded(v: &[u16]) -> PathBuf {
+pub(super) fn decoded(v: &[u16]) -> PathBuf {
     PathBuf::from(OsString::from_wide(v))
 }
+// Workspace tabs retain explicit searches and flat listings. A normal launch
+// restores only the folder, sort and display mode, avoiding recursive scans.
+fn restored_tab(path: &[u16], layout: Option<LayoutMode>, (sort, desc): (usize, bool)) -> Tab {
+    let mut tab = Tab::new(decoded(path));
+    tab.layout = layout;
+    tab.sort = sort.min(3);
+    tab.desc = desc;
+    tab
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct SavedTab {
+    path: Vec<u16>,
+    sort: usize,
+    desc: bool,
+    layout: Option<LayoutMode>,
+    #[serde(default)]
+    flat: bool,
+    #[serde(default)]
+    query: String,
+}
+
+impl SavedTab {
+    pub(super) fn capture(tab: &Tab) -> Self {
+        Self {
+            path: encoded(&tab.path),
+            sort: tab.sort,
+            desc: tab.desc,
+            layout: tab.layout,
+            flat: tab.flat,
+            query: tab.query.clone(),
+        }
+    }
+
+    pub(super) fn path(&self) -> PathBuf {
+        decoded(&self.path)
+    }
+
+    pub(super) fn restore(self) -> Tab {
+        let mut tab = restored_tab(&self.path, self.layout, (self.sort, self.desc));
+        tab.flat = self.flat;
+        tab.query = self.query;
+        tab
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct PortableSource {
     scope: String,
@@ -142,13 +188,11 @@ pub(super) fn initial_panes() -> ([Pane; 2], Places, Session) {
             .iter()
             .enumerate()
             .map(|(j, v)| {
-                let mut t = Tab::new(decoded(v));
-                t.layout = session.layouts[i].get(j).copied().flatten();
-                if let Some(&(k, dir)) = session.options[i].get(j) {
-                    t.sort = k.min(3);
-                    t.desc = dir
-                }
-                t
+                restored_tab(
+                    v,
+                    session.layouts[i].get(j).copied().flatten(),
+                    session.options[i].get(j).copied().unwrap_or_default(),
+                )
             })
             .collect();
         if tabs.is_empty() {

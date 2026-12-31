@@ -39,7 +39,7 @@ impl Browser {
                 result.push(
                     div()
                         .w_full()
-                        .h(px(if tab.query.is_empty() { 34. } else { 50. }))
+                        .h(px(if tab.has_locations() { 50. } else { 34. }))
                         .child(self.row(p, start, width, &group, pic, cx)),
                 );
                 continue;
@@ -93,7 +93,9 @@ impl Browser {
                 e.date
             )
         };
+        let badges = self.file_badges(t, e);
         let art = line()
+            .relative()
             .flex_shrink_0()
             .w_full()
             .h(px(edge))
@@ -101,7 +103,12 @@ impl Browser {
             .child(match image {
                 Some(pic) => picture(pic, edge, media(e) == Some(Media::Movie)),
                 None => placeholder(e, edge),
-            });
+            })
+            .when(!badges.is_empty(), |d| d.child(
+                line().absolute().top_0().right_0().bg(rgb(PAPER))
+                    .border_1().border_color(rgb(BORDER)).rounded_md().px_1().py(px(3.))
+                    .child(file_rows::marks(&badges, false)),
+            ));
         div()
             .id(("entry", i))
             .w(px(width - 4.))
@@ -124,7 +131,7 @@ impl Browser {
             .bg(rgb(color))
             .overflow_hidden()
             .cursor_default()
-            .tooltip(tip(tooltip))
+            .tooltip(tip(file_rows::tag_tooltip(tooltip, &badges)))
             .when(!selected, |d| {
                 d.hover(|d| d.bg(rgb(SOFT)).border_color(rgb(BORDER)))
             })
@@ -138,9 +145,10 @@ impl Browser {
                     .text_size(px(13.))
                     .text_color(rgb(if selected && active { TEAL } else { INK }))
                     .line_height(px(16.))
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .child(e.name.clone()),
+                    .when(!t.flat, |d| d.line_clamp(2).text_ellipsis().child(e.name.clone()))
+                    .when(t.flat, |d| d
+                        .child(div().truncate().child(e.name.clone()))
+                        .child(minor(file_rows::parent_label(t, e)).text_ellipsis_start())),
             )
     }
 

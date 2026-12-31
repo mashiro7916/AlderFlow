@@ -272,6 +272,10 @@ fn created(
 }
 fn execute(work: Work, progress: Arc<shell::FileProgress>) -> (Kind, Outcome, Vec<Effect>) {
     match work {
+        Work::CopyTree { paths, root, dest } => {
+            let (result, effects) = shell::flat_copy::copy(paths, root, dest, progress);
+            (Kind::Copy, result, effects)
+        }
         Work::Shell(job) => {
             let kind = match &job {
                 Job::Move(..) => Kind::Move,
@@ -510,7 +514,7 @@ impl Journal {
         let mut moved = Vec::new();
         let cooperative = matches!(
             &work,
-            Work::Shell(Job::Copy(..) | Job::Move(..) | Job::Recycle(_))
+            Work::CopyTree { .. } | Work::Shell(Job::Copy(..) | Job::Move(..) | Job::Recycle(_))
         );
         if !progress.begin(cooperative) {
             return (Err(crate::tr!("已取消排隊中的工作，未執行檔案操作。", "待機中のタスクをキャンセルしました。ファイルは変更されていません。", "Queued task cancelled. No files changed.").into()), moved);

@@ -9,6 +9,9 @@ pub(super) struct Tab {
     pub(super) back: Vec<PathBuf>,
     pub(super) forward: Vec<PathBuf>,
     pub(super) query: String,
+    pub(super) flat: bool,
+    pub(super) flat_count: usize,
+    pub(super) flat_skipped: usize,
     pub(super) entries: Vec<Entry>,
     pub(super) selected: BTreeSet<usize>,
     pub(super) cursor: Option<usize>,
@@ -36,6 +39,9 @@ impl Tab {
             back: vec![],
             forward: vec![],
             query: String::new(),
+            flat: false,
+            flat_count: 0,
+            flat_skipped: 0,
             entries: vec![],
             selected: BTreeSet::new(),
             cursor: None,
@@ -51,6 +57,9 @@ impl Tab {
             cancel: Arc::new(AtomicBool::new(false)),
             space: None,
         }
+    }
+    pub(super) fn has_locations(&self) -> bool {
+        self.flat || !self.query.is_empty()
     }
     pub(super) fn paths(&self) -> Vec<PathBuf> {
         self.selected
@@ -75,6 +84,9 @@ impl Tab {
         }
         self.clear();
         self.entries.clear();
+        self.flat_count = 0;
+        self.flat_skipped = 0;
+        self.media_folder = false;
         self.error = None;
         self.space = None;
         self.scroll = UniformListScrollHandle::new();
@@ -92,10 +104,24 @@ impl Tab {
             .scroll_to_item(index / self.mode().cols(width), ScrollStrategy::Nearest);
         true
     }
+    pub(super) fn apply_flat_order(&mut self, mut targets: Vec<usize>) {
+        // The permutation maps old indexes to new ones. Preserve the exact
+        // selection (including files with identical names in different folders).
+        self.selected = self.selected.iter().filter_map(|&i| targets.get(i).copied()).collect();
+        self.cursor = self.cursor.and_then(|i| targets.get(i).copied());
+        self.anchor = self.anchor.and_then(|i| targets.get(i).copied());
+        for i in 0..targets.len() {
+            while targets[i] != i {
+                let j = targets[i];
+                self.entries.swap(i, j);
+                targets.swap(i, j);
+            }
+        }
+    }
     pub(super) fn replace(&mut self, entries: Vec<Entry>) {
         let keep: HashSet<_> = self.paths().into_iter().collect();
         let old_mode = self.mode();
-        self.media_folder = self.archive.is_none() && entries.iter().any(|e| media(e).is_some());
+        self.media_folder = !self.flat && self.archive.is_none() && entries.iter().any(|e| media(e).is_some());
         if self.mode() != old_mode {
             self.scroll = UniformListScrollHandle::new();
         }

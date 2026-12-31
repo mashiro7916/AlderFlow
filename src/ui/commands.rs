@@ -20,6 +20,39 @@ impl Browser {
         self.start_job(Work::Shell(job));
     }
 
+    fn choose_tree_copy(&mut self, cx: &mut Cx) {
+        // Freeze the list before opening the picker. A scan can finish while it is open.
+        let root = self.tab().path.clone();
+        let paths = self.tab().paths();
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(crate::tr!(
+                "選擇位置並建立副本資料夾",
+                "保存先を選んでコピーフォルダーを作成",
+                "Choose where to create the copied folder"
+            ).into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let choice = picker.await;
+            let _ = this.update(cx, |this, cx| {
+                match choice {
+                    Ok(Ok(Some(folders))) => {
+                        if let Some(dest) = folders.into_iter().next() {
+                            this.start_job(Work::CopyTree { paths, root, dest });
+                        }
+                    }
+                    Ok(Ok(None)) => return,
+                    _ => this.error(crate::tr!(
+                        "無法開啟資料夾選擇視窗", "保存先を選択できません。", "Could not open the folder picker."
+                    )),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(super) fn can(&self, c: Cmd) -> bool {
         use Cmd::*;
         if self.space.visible && c == Collect {
@@ -50,6 +83,13 @@ impl Browser {
             return false;
         }
         match c {
+            Flat => !archive && !self.space.visible && (t.flat || (t.error.is_none() && !t.busy)),
+            CopyTree => !archive && !self.space.visible && t.flat && n > 0
+                && t.selected.iter().all(|&i| t.entries.get(i).is_some_and(|e| !e.dir)),
+            FlatFolder => !archive && !self.space.visible && n == 1
+                && t.selected.first().is_some_and(|&i| t.entries.get(i).is_some_and(|e| e.dir)),
+            BrowseTags => self.prefs.tags_enabled,
+            EditTags => self.prefs.tags_enabled && !archive && !self.space.visible && n > 0,
             ToggleFrequent => !archive && !self.space.visible && n > 0
                 && t.selected.iter().all(|&i| t.entries.get(i).is_some_and(|e| !e.dir)),
             QueryLocks => n > 0 && t.selected.iter().all(|&i| !t.entries[i].dir),
@@ -76,14 +116,15 @@ impl Browser {
                     && n > 0
                     && other.error.is_none()
                     && other.archive.is_none()
+                    && !other.flat
                     && !other.busy
             }
-            Back => !t.back.is_empty() || !t.query.is_empty(),
+            Back => !t.back.is_empty() || t.has_locations(),
             Forward => !t.forward.is_empty(),
             Up => t.path.parent().is_some() || !t.query.is_empty(),
             Close => self.panels[self.active].tabs.len() > 1,
             Swap | OtherHere => !self.single,
-            Paste | New => t.error.is_none() && t.query.is_empty(),
+            Paste | New => t.error.is_none() && !t.has_locations(),
             _ => true,
         }
     }
@@ -154,6 +195,24 @@ impl Browser {
                 }
                 self.prompt(Modal::Timeline { selected, confirm }, w, cx);
             }
+            CopyTree => self.choose_tree_copy(cx),
+            Flat => self.toggle_flat(p, cx),
+            FlatFolder => {
+                if let Some(dir) = self.tab().paths().pop() {
+                    self.navigate_in_mode(p, dir, true, cx);
+                }
+            }
+            Workspaces | BrowseTags => {
+                if self.space.visible {
+                    self.show_files(w, cx);
+                }
+                if c == Workspaces {
+                    self.show_workspaces(w, cx);
+                } else {
+                    self.show_tags(Vec::new(), w, cx);
+                }
+            }
+            EditTags => self.show_tags(self.tab().paths(), w, cx),
             ToggleFrequent => self.toggle_frequent(self.tab().paths(), cx),
             Collect => self.collect_paths(self.tab().paths(), cx),
             ShowBasket => {

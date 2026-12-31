@@ -3,6 +3,48 @@ use super::*;
 
 pub(super) type WorkQueue = mpsc::Sender<(Work, Arc<shell::FileProgress>)>;
 
+// Use actual Shell destinations (including any conflict renames), never the
+// requested target. A partially successful undo changes only newly reverted rows.
+fn tag_moves(
+    before: &[Arc<crate::history::Record>],
+    after: &[Arc<crate::history::Record>],
+    new_record: bool,
+    undo: Option<u64>,
+) -> Vec<(PathBuf, PathBuf)> {
+    use crate::history::Kind;
+
+    let (record, prior) = if let Some(id) = undo {
+        let Some(old) = before.iter().find(|r| r.id == id) else { return Vec::new() };
+        let Some(new) = after.iter().find(|r| r.id == id) else { return Vec::new() };
+        (new, Some(old))
+    } else if new_record {
+        let Some(new) = after.first() else { return Vec::new() };
+        if before.first().is_some_and(|old| new.id <= old.id) {
+            return Vec::new();
+        }
+        (new, None)
+    } else {
+        return Vec::new();
+    };
+    if !matches!(record.kind, Kind::Move | Kind::Rename | Kind::Batch) {
+        return Vec::new();
+    }
+    record.effects.iter().enumerate().filter_map(|(index, effect)| {
+        if !effect.ok {
+            return None;
+        }
+        let from = effect.source.as_ref()?;
+        let to = effect.target.as_ref()?;
+        match prior {
+            Some(old) if effect.undone && !old.effects.get(index)?.undone => {
+                Some((to.clone(), from.clone()))
+            }
+            None if !effect.undone => Some((from.clone(), to.clone())),
+            _ => None,
+        }
+    }).collect()
+}
+
 pub(super) fn start(cx: &mut Cx) -> WorkQueue {
     let (tx, rx) = mpsc::channel::<(Work, Arc<shell::FileProgress>)>();
     let (finish, results) = async_channel::unbounded();
@@ -18,6 +60,10 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
             let outcome = match rx.recv_timeout(journal.until_expiry()) {
                 Ok((job, progress)) => {
                     let clearing = matches!(job, Work::ClearHistory);
+                    let undo = match &job {
+                        Work::Undo(id) => Some(*id),
+                        _ => None,
+                    };
                     let check_locks = matches!(
                         &job,
                         Work::Batch(_)
@@ -26,7 +72,7 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
                     let previous = journal.records.first().map(|row| row.id);
                     let result = journal.run_with_progress(job, progress);
                     let new_record = previous != journal.records.first().map(|row| row.id);
-                    Some((result, clearing, check_locks && new_record, new_record))
+                    Some((result, clearing, check_locks && new_record, new_record, undo))
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if !journal.expire() {
@@ -48,7 +94,7 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
         while let Ok((records, notice, outcome)) = results.recv().await {
             if this
                 .update(cx, |this, cx| {
-                    this.timeline = records;
+                    let previous = std::mem::replace(&mut this.timeline, records);
                     this.timeline_ready = true;
                     this.timeline_notice = notice;
                     if let Some(Modal::Timeline {
@@ -63,7 +109,7 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
                             this.timeline_scroll = UniformListScrollHandle::new();
                         }
                     }
-                    let Some(((result, moved), clearing, check_locks, new_record)) = outcome else {
+                    let Some(((result, moved), clearing, check_locks, new_record, undo)) = outcome else {
                         cx.notify();
                         return;
                     };
@@ -86,6 +132,17 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
                         this.basket.retain(|path| !moved.contains(path));
                     }
                     this.report(result);
+                    if this.prefs.tags_enabled && (new_record || undo.is_some()) {
+                        let changes = tag_moves(&previous, &this.timeline, new_record, undo);
+                        if !changes.is_empty() && let Err(reason) = this.tags.remap(&changes) {
+                            this.status.push_str(&crate::tf!(
+                                "　標籤路徑無法更新。{reason}",
+                                "　タグのパスを更新できません。{reason}",
+                                "  Could not update tag paths. {reason}"
+                            ));
+                            this.failed = true;
+                        }
+                    }
                     if planned {
                         this.space_completed(cx);
                     }

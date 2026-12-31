@@ -116,6 +116,7 @@ impl Browser {
             (true, false, false, "v") => Paste,
             (true, false, true, "c") => FullPath,
             (true, false, true, "n") => New,
+            (true, false, true, "l") => Flat,
             (true, false, false, "l") => Address,
             (true, false, false, "f") => Search,
             (true, false, false, "t") => Tab,
@@ -154,6 +155,8 @@ impl Browser {
             (false, false, _, "escape") => {
                 if !self.tab().query.is_empty() {
                     self.act(ClearQuery, w, cx)
+                } else if self.tab().flat && self.tab().selected.is_empty() {
+                    self.act(Flat, w, cx)
                 } else {
                     self.tab_mut().clear();
                     cx.notify()
@@ -236,7 +239,7 @@ impl Browser {
         let cols = mode.cols(pane);
         let height = f32::from(t.scroll.0.borrow().base_handle.bounds().size.height);
         let row_h = if mode == LayoutMode::Details {
-            if t.query.is_empty() { 34. } else { 50. }
+            if t.has_locations() { 50. } else { 34. }
         } else {
             mode.edge() + 53.
         };

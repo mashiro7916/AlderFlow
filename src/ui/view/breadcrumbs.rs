@@ -170,7 +170,7 @@ impl Browser {
 
     fn go_crumb(&mut self, p: usize, path: PathBuf, w: &mut Window, cx: &mut Cx) {
         self.activate(p, w, cx);
-        if self.tab().path != path || !self.tab().query.is_empty() {
+        if self.tab().path != path || self.tab().has_locations() {
             self.navigate(p, path, cx);
         }
     }
@@ -328,7 +328,7 @@ impl Browser {
         parts.reverse();
         let last = parts.len() - 1;
         let has_children =
-            tab.busy || !tab.query.is_empty() || tab.entries.first().is_some_and(|e| e.dir);
+            tab.busy || tab.has_locations() || tab.entries.first().is_some_and(|e| e.dir);
         let mut visible = Vec::new();
         let mut used = 0.;
         for (idx, &dir) in parts.iter().enumerate().rev() {

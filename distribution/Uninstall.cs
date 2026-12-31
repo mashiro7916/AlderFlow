@@ -163,8 +163,10 @@ internal static partial class Setup
         ClearSpaceIndex(profile, false);
         DeleteGenerated(Path.Combine(profile, "history"), @"^[0-9]+\.(?:json|[0-9]+\.tmp)$");
         DeleteGenerated(Path.Combine(profile, "Exports"), @"^AlderFlow-重複比對-[0-9]+-[0-9]{2,}\.csv$");
-        DeleteGenerated(profile, @"^(?:session|space)\.[0-9]+\.tmp$");
+        DeleteGenerated(profile, @"^(?:session|space|tags|workspaces)\.[0-9]+\.tmp$");
         DeleteDataFile(Path.Combine(profile, "session.json"));
+        DeleteDataFile(Path.Combine(profile, "tags.json"));
+        DeleteDataFile(Path.Combine(profile, "workspaces.json"));
         DeleteDataFile(config);
         RemoveEmpty(profile);
     }

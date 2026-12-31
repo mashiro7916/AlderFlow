@@ -265,6 +265,19 @@ impl Browser {
     fn browsing_preferences(&self, cx: &Cx) -> Div {
         use NewTabView::{Auto, Fixed, Inherit};
         div()
+            .child(preference(
+                "settings-tags", crate::tr!("檔案標籤", "ファイルタグ", "File tags"),
+                crate::tr!(
+                    "用顏色和名稱分類檔案與資料夾，從側欄跨資料夾查看。關閉後仍會保留標籤。",
+                    "名前と色でファイルやフォルダーを分類し、サイドバーから一覧できます。オフにしてもタグは残ります。",
+                    "Organize files and folders with colored tags and browse them from the sidebar. Turning this off keeps your tags."
+                ),
+                self.prefs.tags_enabled, |b, _, _| {
+                    b.prefs.tags_enabled = !b.prefs.tags_enabled;
+                    b.tags = tags::Tags::load(b.prefs.tags_enabled);
+                }, cx,
+            ))
+            .child(divider())
             .child(self.frequent_preferences(cx))
             .child(divider())
             .child(section(crate::tr!("新分頁的檢視方式", "新しいタブの表示", "New tab view")))

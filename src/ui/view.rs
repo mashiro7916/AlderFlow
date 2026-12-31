@@ -26,6 +26,8 @@ pub(super) mod drag_drop;
 mod file_rows;
 pub(super) mod folder_tree;
 mod frequent_view;
+mod tags_view;
+mod workspace_view;
 mod gallery;
 mod lock_view;
 mod pane;
@@ -137,6 +139,12 @@ fn desc(c: Cmd) -> (&'static str, UiLabel, &'static str) {
         Extract => ("\u{e896}", ui_label!("解壓縮至…", "展開先を選択…", "Extract to…"), ""),
         Timeline => ("\u{e81c}", ui_label!("操作紀錄", "操作履歴", "History"), "Ctrl+Shift+H"),
         Undo => ("\u{e7a7}", ui_label!("復原", "元に戻す", "Undo"), "Ctrl+Z"),
+        Workspaces => ("\u{e8a9}", ui_label!("工作空間", "ワークスペース", "Workspaces"), ""),
+        BrowseTags => ("\u{e8ec}", ui_label!("檔案標籤", "ファイルタグ", "File tags"), ""),
+        EditTags => ("\u{e8ec}", ui_label!("編輯標籤…", "タグを編集…", "Edit tags…"), ""),
+        Flat => ("\u{e8fd}", ui_label!("平面檢視", "フラット表示", "Flat view"), "Ctrl+Shift+L"),
+        CopyTree => ("\u{e8c8}", ui_label!("保留資料夾結構複製到…", "階層を保ってコピー…", "Copy with folder structure…"), ""),
+        FlatFolder => ("\u{e8fd}", ui_label!("以平面檢視開啟", "フラット表示で開く", "Open in flat view"), ""),
         ToggleFrequent => ("\u{e718}", ui_label!("加入常用", "よく使うファイルに追加", "Add to Frequent"), ""),
         Collect => ("\u{e710}", ui_label!("加入暫存籃", "バスケットに追加", "Add to basket"), "Ctrl+B"),
         ShowBasket => ("\u{e7bf}", ui_label!("暫存籃", "バスケット", "Basket"), "Ctrl+Shift+B"),

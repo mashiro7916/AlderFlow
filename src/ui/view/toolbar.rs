@@ -11,7 +11,7 @@ impl Browser {
         let enabled = match c {
             Cmd::Search => t.archive.is_none(),
             Cmd::Up => t.path.parent().is_some() || !t.query.is_empty(),
-            Cmd::Back => !t.back.is_empty() || !t.query.is_empty(),
+            Cmd::Back => !t.back.is_empty() || t.has_locations(),
             Cmd::Forward => !t.forward.is_empty(),
             _ => self.can(c),
         };
