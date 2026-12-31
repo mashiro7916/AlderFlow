@@ -10,13 +10,13 @@ impl Browser {
             &[&[FolderTree]]
         } else if self.more_open {
             &[
-                &[Flat, Hidden, Pin, Swap, OtherHere],
+                &[QuickFilter, Flat, Hidden, Pin, Swap, OtherHere],
                 &[Workspaces, BrowseTags],
                 &[FullPath, Compress, Extract, QueryLocks],
                 &[Explorer],
             ]
         } else if in_archive && self.tab().selected.is_empty() {
-            &[&[FolderTree, Extract], &[SelectAll, Reload]]
+            &[&[FolderTree, Extract], &[QuickFilter, SelectAll, Reload]]
         } else if in_archive {
             &[
                 &[Open, FolderTree, NewFromSelection, Preview],
@@ -26,7 +26,7 @@ impl Browser {
         } else if self.tab().selected.is_empty() {
             &[
                 &[New, Paste, ShowBasket],
-                &[FolderTree, Flat, Search, SelectAll, Pin, OtherHere],
+                &[FolderTree, Flat, QuickFilter, Search, SelectAll, Pin, OtherHere],
                 &[Reload, Explorer],
             ]
         } else {
@@ -111,6 +111,8 @@ impl Browser {
                     ui_label!("全部解壓縮至…", "すべて展開…", "Extract all to…")
                 } else if cmd == Pin && self.pins.contains(&self.tab().path) {
                     ui_label!("移除收藏", "お気に入りから削除", "Remove from favorites")
+                } else if cmd == QuickFilter && self.tab().entries.filtering() {
+                    ui_label!("清除快速篩選", "クイックフィルターを解除", "Clear quick filter")
                 } else if cmd == Flat && self.tab().flat {
                     ui_label!("結束平面檢視", "フラット表示を終了", "Exit flat view")
                 } else if cmd == ToggleFrequent && self.selection_is_frequent() {

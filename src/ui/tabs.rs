@@ -12,7 +12,9 @@ pub(super) struct Tab {
     pub(super) flat: bool,
     pub(super) flat_count: usize,
     pub(super) flat_skipped: usize,
-    pub(super) entries: Vec<Entry>,
+    pub(super) entries: quick_filter::Listing,
+    pub(super) facet_start: usize,
+    pub(super) filter_scroll: Option<UniformListScrollHandle>,
     pub(super) selected: BTreeSet<usize>,
     pub(super) cursor: Option<usize>,
     pub(super) anchor: Option<usize>,
@@ -42,7 +44,9 @@ impl Tab {
             flat: false,
             flat_count: 0,
             flat_skipped: 0,
-            entries: vec![],
+            entries: Default::default(),
+            facet_start: 0,
+            filter_scroll: None,
             selected: BTreeSet::new(),
             cursor: None,
             anchor: None,
@@ -75,6 +79,12 @@ impl Tab {
         self.anchor = None;
     }
     pub(super) fn reset(&mut self) {
+        self.entries = Default::default();
+        self.filter_scroll = None;
+        self.facet_start = 0;
+        self.invalidate_rows();
+    }
+    pub(super) fn invalidate_rows(&mut self) {
         if self
             .archive
             .as_ref()
@@ -92,6 +102,8 @@ impl Tab {
         self.scroll = UniformListScrollHandle::new();
     }
     pub(super) fn reveal(&mut self, path: &Path, width: f32) -> bool {
+        // An external reveal must not lose its selection to a stale filter.
+        self.close_filter();
         let Some(index) = self.entries.iter().position(|entry| {
             entry.path.as_os_str().eq_ignore_ascii_case(path.as_os_str())
         }) else {
@@ -104,20 +116,6 @@ impl Tab {
             .scroll_to_item(index / self.mode().cols(width), ScrollStrategy::Nearest);
         true
     }
-    pub(super) fn apply_flat_order(&mut self, mut targets: Vec<usize>) {
-        // The permutation maps old indexes to new ones. Preserve the exact
-        // selection (including files with identical names in different folders).
-        self.selected = self.selected.iter().filter_map(|&i| targets.get(i).copied()).collect();
-        self.cursor = self.cursor.and_then(|i| targets.get(i).copied());
-        self.anchor = self.anchor.and_then(|i| targets.get(i).copied());
-        for i in 0..targets.len() {
-            while targets[i] != i {
-                let j = targets[i];
-                self.entries.swap(i, j);
-                targets.swap(i, j);
-            }
-        }
-    }
     pub(super) fn replace(&mut self, entries: Vec<Entry>) {
         let keep: HashSet<_> = self.paths().into_iter().collect();
         let old_mode = self.mode();
@@ -125,7 +123,7 @@ impl Tab {
         if self.mode() != old_mode {
             self.scroll = UniformListScrollHandle::new();
         }
-        self.entries = entries;
+        self.entries.replace(entries);
         self.selected = self
             .entries
             .iter()

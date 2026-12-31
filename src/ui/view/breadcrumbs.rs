@@ -11,6 +11,7 @@ pub(super) struct NavLayout {
     pub(super) forward: bool,
     pub(super) reload: bool,
     pub(super) search_label: bool,
+    pub(super) filter: bool,
     pub(super) field_width: f32,
 }
 
@@ -19,13 +20,15 @@ impl NavLayout {
         let forward = width >= 432.;
         let reload = width >= 380.;
         let search_label = width >= 656.;
-        let icons = 3 + usize::from(forward) + usize::from(reload);
+        let filter = width >= 335.;
+        let icons = 3 + usize::from(forward) + usize::from(reload) + usize::from(filter);
         let search = if search_label { 96. } else { BUTTON_EDGE };
         let field_width = width - 16. - icons as f32 * BUTTON_EDGE - search;
         Self {
             forward,
             reload,
             search_label,
+            filter,
             field_width,
         }
     }
@@ -328,7 +331,7 @@ impl Browser {
         parts.reverse();
         let last = parts.len() - 1;
         let has_children =
-            tab.busy || tab.has_locations() || tab.entries.first().is_some_and(|e| e.dir);
+            tab.busy || tab.has_locations() || tab.entries.all().first().is_some_and(|e| e.dir);
         let mut visible = Vec::new();
         let mut used = 0.;
         for (idx, &dir) in parts.iter().enumerate().rev() {

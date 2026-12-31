@@ -83,6 +83,7 @@ impl Browser {
             return false;
         }
         match c {
+            QuickFilter => !self.space.visible && (t.entries.filtering() || t.error.is_none()),
             Flat => !archive && !self.space.visible && (t.flat || (t.error.is_none() && !t.busy)),
             CopyTree => !archive && !self.space.visible && t.flat && n > 0
                 && t.selected.iter().all(|&i| t.entries.get(i).is_some_and(|e| !e.dir)),
@@ -195,6 +196,7 @@ impl Browser {
                 }
                 self.prompt(Modal::Timeline { selected, confirm }, w, cx);
             }
+            QuickFilter => self.toggle_quick_filter(p, w, cx),
             CopyTree => self.choose_tree_copy(cx),
             Flat => self.toggle_flat(p, cx),
             FlatFolder => {
@@ -269,7 +271,7 @@ impl Browser {
                 for pane in &mut self.panels {
                     for t in &mut pane.tabs {
                         t.cancel.store(true, Ordering::Relaxed);
-                        t.reset();
+                        t.invalidate_rows();
                         t.busy = false;
                     }
                 }

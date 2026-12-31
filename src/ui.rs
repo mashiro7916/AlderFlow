@@ -1,6 +1,7 @@
 //! Window composition and shared state for the two file panes.
 mod input;
 mod preferences;
+mod quick_filter;
 mod theme;
 
 use preferences::{NewTabFolder, NewTabSort, NewTabView, Preferences, SettingsPage, SettingsState};
@@ -148,6 +149,7 @@ enum Cmd {
     Address,
     Search,
     ClearQuery,
+    QuickFilter,
     Tab,
     Close,
     Pin,
@@ -217,6 +219,8 @@ struct Browser {
     drives: Places,
     focus: FocusHandle,
     input: Entity<Input>,
+    filter_inputs: [Entity<Input>; 2],
+    filter_owners: [u64; 2],
     dialog: Option<Modal>,
     detail: Option<Preview>,
     problem: String,
@@ -335,6 +339,8 @@ impl Browser {
             drives: vec![],
             focus,
             input,
+            filter_inputs: Self::new_filter_inputs(win, cx),
+            filter_owners: [0; 2],
             dialog: None,
             detail: None,
             problem: String::new(),

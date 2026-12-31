@@ -31,6 +31,7 @@ mod workspace_view;
 mod gallery;
 mod lock_view;
 mod pane;
+mod quick_filter_bar;
 pub(crate) mod search_filters;
 mod search_results;
 mod search_view;
@@ -154,6 +155,7 @@ fn desc(c: Cmd) -> (&'static str, UiLabel, &'static str) {
         Reload => ("\u{e72c}", ui_label!("重新整理", "更新", "Refresh"), "F5"),
         Address => ("\u{e70f}", ui_label!("輸入路徑", "パスを入力", "Enter path"), "Ctrl+L"),
         Search => ("\u{e721}", ui_label!("搜尋此資料夾", "このフォルダーを検索", "Search this folder"), "Ctrl+F"),
+        QuickFilter => ("\u{e71c}", ui_label!("快速篩選", "クイックフィルター", "Quick filter"), "Ctrl+G"),
         ClearQuery => ("\u{e711}", ui_label!("結束搜尋", "検索を終了", "Close search"), "Esc"),
         Tab => ("\u{e710}", ui_label!("新增分頁", "新しいタブ", "New tab"), "Ctrl+T"),
         Close => ("\u{e711}", ui_label!("關閉分頁", "タブを閉じる", "Close tab"), "Ctrl+W"),
@@ -214,6 +216,7 @@ impl Render for Browser {
             self.file_drag = Default::default();
         }
         self.sync_watchers();
+        self.sync_filter_inputs(cx);
         if !self.space.visible {
             self.scroll_marquee(w, cx);
         }

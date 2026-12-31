@@ -72,7 +72,7 @@ impl Browser {
             return;
         }
         // A scan or sort already in flight will pick up the latest choice.
-        if tab.busy || tab.entries.len() < 2 {
+        if tab.busy || tab.entries.total() < 2 {
             cx.notify();
             return;
         }
@@ -81,7 +81,7 @@ impl Browser {
         let check = Arc::new(AtomicBool::new(false));
         tab.cancel = check.clone();
         tab.busy = true;
-        let order = model::flat_order(&tab.entries, col, desc);
+        let order = model::flat_order(tab.entries.all(), col, desc);
         let task = cx.background_spawn(async move { order() });
         cx.spawn(async move |this, cx| {
             let positions = task.await;
@@ -94,7 +94,7 @@ impl Browser {
                     .find(|t| t.id == id && Arc::ptr_eq(&t.cancel, &check)) else { return };
                 tab.busy = false;
                 if this.marquee.as_ref().is_some_and(|drag| drag.tab == id)
-                    || tab.entries.len() != positions.len()
+                    || tab.entries.total() != positions.len()
                 {
                     tab.refresh_pending = true;
                 } else {
@@ -141,7 +141,7 @@ impl Browser {
         let cached = tab.archive.clone();
         let progress = if tab.flat {
             // One pending batch at most. Keep existing rows stable during a refresh.
-            let preview = tab.entries.is_empty();
+            let preview = tab.entries.total() == 0;
             let token = check.clone();
             let (tx, rx) = async_channel::bounded::<(usize, Vec<Entry>)>(1);
             cx.spawn(async move |this, cx| {

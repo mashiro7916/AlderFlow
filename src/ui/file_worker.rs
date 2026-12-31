@@ -166,7 +166,7 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
                     for t in this.panels.iter_mut().flat_map(|p| p.tabs.iter_mut()) {
                         if !ids.contains(&t.id) {
                             t.cancel.store(true, Ordering::Relaxed);
-                            t.reset();
+                            t.invalidate_rows();
                             t.busy = false;
                         }
                     }

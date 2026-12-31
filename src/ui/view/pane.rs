@@ -74,7 +74,9 @@ impl Browser {
         }
         for (i, t) in pane.tabs.iter().enumerate().skip(first).take(slots) {
             let active = i == pane.at;
-            let (glyph, color) = if !t.query.is_empty() {
+            let (glyph, color) = if t.entries.constrained() {
+                ("\u{e71c}", TEAL)
+            } else if !t.query.is_empty() {
                 ("\u{e721}", TEAL)
             } else if t.flat {
                 ("\u{e8fd}", TEAL)
@@ -182,6 +184,7 @@ impl Browser {
             })
             .child(location)
             .child(self.button(p, Cmd::Pin, false, cx))
+            .when(layout.filter, |d| d.child(self.button(p, Cmd::QuickFilter, false, cx)))
             .child(self.button(p, Cmd::Search, layout.search_label, cx))
     }
 
@@ -338,7 +341,7 @@ impl Browser {
                     ),
             );
         } else if !t.query.is_empty() {
-            let q = if total == 10000 {
+            let q = if t.entries.total() == 10000 {
                 crate::tr!("已達 10,000 筆上限", "上限の 10,000 件に到達", "10,000 result limit reached")
             } else {
                 crate::tr!("含子資料夾", "サブフォルダーを含む", "Including subfolders")
@@ -360,6 +363,29 @@ impl Browser {
                             .child(format!("{}   ·   {q}", t.query)),
                     )
                     .child(self.button(p, Cmd::ClearQuery, false, cx)),
+            );
+        }
+        if t.entries.filtering() {
+            pane = pane.child(self.quick_filter_bar(p, width, cx));
+        }
+        // Capture committed text and IME composition on the file surface with
+        // the very same native editor as the visible bar. A key code is not text.
+        if p == self.active && self.focus.is_focused(w) && t.error.is_none()
+            && self.dialog.is_none() && self.rename_panel.is_none() && self.menu.is_none()
+            && self.crumb_menu.is_none() && !self.more_open && !self.jobs_open
+            && self.marquee.is_none() && !cx.has_active_drag()
+        {
+            let editor = self.filter_inputs[p].clone();
+            let focus = self.focus.clone();
+            pane = pane.child(
+                canvas(|_, _, _| (), move |bounds, _, win, app| {
+                    win.handle_input(&focus, ElementInputHandler::new(bounds, editor), app);
+                })
+                .absolute()
+                .left(px(12.))
+                .top(px(TAB_STRIP_H + NAV_H))
+                .w(px(140.))
+                .h(px(28.)),
             );
         }
         pane = pane.child(self.headers(p, width, cx));
@@ -414,6 +440,17 @@ impl Browser {
                     Some(err.clone()),
                     Some(Cmd::Reload),
                 )
+            } else if t.entries.constrained() {
+                (
+                    "\u{e71c}",
+                    crate::tr!("沒有符合篩選條件的項目", "条件に一致する項目がありません", "No matching items"),
+                    Some(crate::tr!(
+                        "試試其他檔名或副檔名，或按 Esc 清除篩選。",
+                        "名前や拡張子を変更するか、Esc で条件を解除してください。",
+                        "Try another name or extension, or press Esc to clear the filter."
+                    ).into()),
+                    Some(Cmd::QuickFilter),
+                )
             } else if !t.query.is_empty() {
                 (
                     "\u{e721}",
@@ -465,6 +502,7 @@ impl Browser {
             if let Some(cmd) = action {
                 let (symbol, (_, title), key) = desc(cmd);
                 let caption = match cmd {
+                    Cmd::QuickFilter => crate::tr!("清除篩選", "フィルターを解除", "Clear filter"),
                     Cmd::Reload => crate::tr!("重新讀取", "再読み込み", "Reload"),
                     Cmd::Search => crate::tr!("修改搜尋", "検索条件を変更", "Edit search"),
                     _ => title,
@@ -496,7 +534,7 @@ impl Browser {
             let mode = t.mode();
             let cols = mode.cols(width);
             let list = uniform_list(
-                format!("items-{}-{mode:?}-{cols}-{}", t.id, t.has_locations()),
+                format!("items-{}-{mode:?}-{cols}-{}-{}", t.id, t.has_locations(), t.entries.filtering()),
                 total.div_ceil(cols),
                 cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
                     this.gallery_rows(p, width, range, win, cx)
