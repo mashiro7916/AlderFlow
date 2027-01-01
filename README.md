@@ -1,6 +1,6 @@
 # AlderFlow
 
-**繁體中文** · [English](README.en.md) · [日本語](README.ja.md) · [Architecture (English)](docs/ARCHITECTURE.md)
+**繁體中文** · [English](README.en.md) · [日本語](README.ja.md)
 
 AlderFlow 是用 Rust 和 GPUI 開發的 Windows x64 檔案管理員。可以並排瀏覽兩個資料夾，把散落在各處的檔案收進暫存籃，再一次搬移、打包或拖到瀏覽器上傳。
 
