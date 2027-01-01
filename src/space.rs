@@ -105,9 +105,6 @@ impl Totals {
 
 #[derive(Default)]
 pub struct Catalog {
-    pub revision: Option<i64>,
-    pub stale: HashSet<PathBuf>,
-    stale_rows: Vec<bool>,
     pub rows: Vec<Row>,
     pub totals: Vec<Totals>,
     pub grand: Totals,
@@ -122,25 +119,10 @@ pub struct Catalog {
     pub old_files: Vec<usize>,
     pub empty_items: Vec<usize>,
 }
-pub(crate) fn in_stale(paths: &HashSet<PathBuf>, path: &Path) -> bool {
-    !paths.is_empty() && scan::path_key(path).ancestors().any(|p| paths.contains(p))
-}
-
-pub(crate) fn stale_label() -> &'static str {
-    crate::tr!("上次資料 · 請重新掃描", "前回の情報 · 再スキャンしてください", "Last known data · Rescan to refresh")
-}
-
 impl Catalog {
-    pub fn is_stale(&self, id: usize) -> bool {
-        self.stale_rows.get(id).copied().unwrap_or(false)
-    }
-
     pub fn build(rows: Vec<Row>, c: &Control) -> Result<Self, String> {
         c.index_step("整理資料夾結構", rows.len(), IndexStep::Finalizing, None);
-        let mut out = Self {
-            stale: c.stale.lock().unwrap().clone(),
-            ..Self::default()
-        };
+        let mut out = Self::default();
         let mut seen = HashSet::new();
         let dirs: HashMap<&Path, usize> = rows
             .iter()
@@ -158,9 +140,6 @@ impl Catalog {
                     IndexStep::Rows(i),
                     Some(&r.path),
                 );
-            }
-            if !out.stale.is_empty() {
-                out.stale_rows.push(in_stale(&out.stale, &r.path));
             }
             let parent = r.path.parent().and_then(|path| dirs.get(path).copied());
             out.parents.push(parent);
@@ -185,7 +164,7 @@ impl Catalog {
                     .to_lowercase(),
             );
             if !r.dir {
-                if !out.is_stale(i) && r.modified > 0 && r.modified < threshold {
+                if r.modified > 0 && r.modified < threshold {
                     out.old = out.old.saturating_add(t.bytes);
                     out.old_files.push(i);
                 }
@@ -197,7 +176,7 @@ impl Catalog {
                     .entry(ext(&r.path))
                     .or_default()
                     .add(t);
-                if !out.is_stale(i) && r.size >= 100 * 1024 * 1024 {
+                if r.size >= 100 * 1024 * 1024 {
                     out.large.push(i)
                 }
             }
@@ -205,14 +184,11 @@ impl Catalog {
         c.index_step("彙總資料夾容量", rows.len(), IndexStep::Finalizing, None);
         let mut order: Vec<_> = (0..rows.len()).collect();
         order.sort_unstable_by_key(|&i| std::cmp::Reverse(rows[i].path.as_os_str().len()));
-        for (n, i) in order.into_iter().enumerate() {
-            if n % 4096 == 0 {
-                c.check()?;
-            }
+        for i in order {
             let mut value = out.totals[i];
             // Descendants have already been counted. Zero-byte children do
             // not make their parent an empty directory.
-            if !out.is_stale(i) && value.logical == 0 && value.files == (!rows[i].dir) as u64 && value.dirs == 0 {
+            if value.logical == 0 && value.files == (!rows[i].dir) as u64 && value.dirs == 0 {
                 out.empty_items.push(i);
             }
             value.dirs += rows[i].dir as u64;
@@ -228,9 +204,6 @@ impl Catalog {
             .values_mut()
             .chain(std::iter::once(&mut out.roots))
         {
-            if list.len() >= 4096 {
-                c.check()?;
-            }
             list.sort_unstable_by_key(|&i| std::cmp::Reverse(out.totals[i].bytes))
         }
         out.large
@@ -238,7 +211,6 @@ impl Catalog {
         out.old_files
             .sort_unstable_by_key(|&i| std::cmp::Reverse(out.totals[i].bytes));
         out.empty_items.sort_unstable();
-        c.check()?;
         out.rows = rows;
         Ok(out)
     }
@@ -275,14 +247,11 @@ pub struct Changes {
     pub added_indices: Vec<usize>,
 }
 impl Changes {
-    pub fn build(mut files: Vec<(PathBuf, i64, bool)>, c: &Control) -> Result<Self, String> {
+    pub fn build(mut files: Vec<(PathBuf, i64, bool)>) -> Self {
         let mut grouped: HashMap<PathBuf, i64> = HashMap::new();
         let mut net = 0i64;
         let mut added = 0;
-        for (i, (path, value, new)) in files.iter().enumerate() {
-            if i % 2048 == 0 {
-                c.check()?;
-            }
+        for (path, value, new) in &files {
             net = net.saturating_add(*value);
             if *new {
                 added += 1;
@@ -293,7 +262,6 @@ impl Changes {
         }
         let mut folders: Vec<_> = grouped.into_iter().map(|(p, v)| (p, v, false)).collect();
         for list in [&mut files, &mut folders] {
-            c.check()?;
             list.sort_unstable_by_key(|x| std::cmp::Reverse(x.1))
         }
         let added_indices = files
@@ -301,14 +269,13 @@ impl Changes {
             .enumerate()
             .filter_map(|(i, row)| row.2.then_some(i))
             .collect();
-        c.check()?;
-        Ok(Self {
+        Self {
             files,
             folders,
             added_indices,
             net,
             added,
-        })
+        }
     }
 }
 
@@ -433,7 +400,7 @@ pub fn validate_plan(
             continue;
         }
         let row = data.rows.get(i).ok_or(crate::tr!("整理清單已失效，請重新選取檔案。", "整理リストが古くなりました。ファイルを選択し直してください。", "The cleanup list is out of date. Select files again."))?;
-        if data.is_stale(i) || !options.can_plan(row) {
+        if !options.can_plan(row) {
             return Err(crate::tf!("受保護、排除或無法安全整理的項目，請先移出清單。{}", "保護対象、除外対象、または安全に処理できない項目をリストから外してください。{}", "Remove protected, excluded or unsafe items from the list first. {}",
                 row.path.display()
             ));
@@ -475,37 +442,6 @@ pub fn validate_plan(
     }
     control.check()?;
     Ok(paths)
-}
-
-#[cfg(test)]
-pub(crate) mod test_fixture {
-    use std::sync::{Mutex, MutexGuard};
-
-    // These tests exercise the same single analysis slot as the app. A scan
-    // stages one checkpoint until commit, and duplicate checks consume the
-    // most recent comparison. Keep both isolated for a fixture's lifetime.
-    static ANALYSIS: Mutex<()> = Mutex::new(());
-
-    pub(crate) struct Fixture {
-        dir: tempfile::TempDir,
-        _slot: MutexGuard<'static, ()>,
-    }
-
-    impl Fixture {
-        pub(crate) fn new() -> Self {
-            let slot = ANALYSIS.lock().unwrap_or_else(|err| err.into_inner());
-            let exe = std::env::current_exe().expect("locate the test executable");
-            let dir = tempfile::Builder::new()
-                .prefix("alderflow-space-")
-                .tempdir_in(exe.parent().expect("locate the test output directory"))
-                .expect("create an isolated analysis test directory");
-            Self { dir, _slot: slot }
-        }
-
-        pub(crate) fn path(&self) -> &std::path::Path {
-            self.dir.path()
-        }
-    }
 }
 
 #[cfg(test)]

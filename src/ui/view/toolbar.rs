@@ -3,19 +3,6 @@ use super::*;
 // Keep file actions in the same order as the selection changes. Narrow windows
 // drop captions, never the command or its shortcut.
 impl Browser {
-    fn toolbar_caption(&self, c: Cmd, title: &'static str) -> &'static str {
-        match c {
-            Cmd::New => crate::tr!("新增資料夾", "新規作成", "New folder"),
-            Cmd::Rename if self.tab().selected.len() > 1 => crate::tr!("批次改名", "一括変更", "Batch rename"),
-            Cmd::Delete => crate::tr!("回收", "ごみ箱", "Recycle"),
-            Cmd::Split => crate::tr!("雙欄", "2 画面", "Split"),
-            Cmd::Search => crate::tr!("搜尋此處", "検索", "Search"),
-            Cmd::Extract => crate::tr!("解壓縮", "展開", "Extract"),
-            Cmd::FullPath => crate::tr!("複製路徑", "パスをコピー", "Copy path"),
-            _ => title,
-        }
-    }
-
     pub(super) fn button(&self, p: usize, c: Cmd, label: bool, cx: &Cx) -> Stateful<Div> {
         let (mut glyph, (button_id, name), key) = desc(c);
         let t = self.panels[p].tab();
@@ -41,7 +28,16 @@ impl Browser {
             Cmd::Extract if t.selected.is_empty() => crate::tr!("全部解壓縮至…", "すべて展開…", "Extract all to…"),
             _ => name,
         };
-        let caption = self.toolbar_caption(c, title);
+        let caption = match c {
+            Cmd::New => crate::tr!("新增資料夾", "新規作成", "New folder"),
+            Cmd::Rename if t.selected.len() > 1 => crate::tr!("批次改名", "一括変更", "Batch rename"),
+            Cmd::Delete => crate::tr!("回收", "ごみ箱", "Recycle"),
+            Cmd::Split => crate::tr!("雙欄", "2 画面", "Split"),
+            Cmd::Search => crate::tr!("搜尋此處", "検索", "Search"),
+            Cmd::Extract => crate::tr!("解壓縮", "展開", "Extract"),
+            Cmd::FullPath => crate::tr!("複製路徑", "パスをコピー", "Copy path"),
+            _ => title,
+        };
         let fg = match c {
             _ if !enabled => DISABLED,
             Cmd::Delete => RED,
@@ -84,7 +80,7 @@ impl Browser {
             .when(label, |d| d.child(caption))
     }
 
-    pub(super) fn toolbar(&self, width: f32, w: &Window, cx: &Cx) -> Div {
+    pub(super) fn toolbar(&self, width: f32, cx: &Cx) -> Div {
         use Cmd::*;
         let p = self.active;
         let rail = self.rail_width(width);
@@ -123,60 +119,27 @@ impl Browser {
         if self.space.visible {
             row = row.child(self.workspace_title(width, cx));
         } else {
-            // Reserve all controls at their compact widths first. Spend the
-            // remaining space on complete, measured captions in priority order.
-            let archive = self.tab().archive.is_some();
-            let priority: &[Cmd] = if archive {
-                &[Extract, Split, Preview, SelectAll, FullPath]
-            } else {
-                &[New, Split, Rename, Cut, Copy, Paste, Preview, Delete]
-            };
-            let fixed = 20. + 40. + 120. + 3. * BUTTON_EDGE
-                + if rail == 0. { 2. * BUTTON_EDGE } else { 0. }
-                + if archive { 4. * BUTTON_EDGE + 26. } else { 7. * BUTTON_EDGE + 39. };
-            let mut remaining = available - fixed;
-            let mut reserve = |label: &'static str, extra: f32| {
-                let needed = label_width(w, label, 13.) + extra;
-                if remaining < needed {
-                    return false;
-                }
-                remaining -= needed;
-                true
-            };
-            let find = crate::tr!("高速搜尋", "高速検索", "Quick search");
-            let mut labels = Vec::new();
-            let mut show_find = false;
-            for (rank, &cmd) in priority.iter().enumerate() {
-                if rank == 2 {
-                    show_find = reserve(find, 12.);
-                }
-                let (_, (_, label), _) = desc(cmd);
-                if reserve(self.toolbar_caption(cmd, label), 10.) {
-                    labels.push(cmd);
-                }
-            }
-            let show_hint = show_find && reserve("Ctrl+Shift+F", 12.);
             row = row.child(div().w(px(8.)).flex_shrink_0());
-            if archive {
+            if self.tab().archive.is_some() {
                 row = row
-                    .child(self.button(p, Extract, labels.contains(&Extract), cx))
+                    .child(self.button(p, Extract, true, cx))
                     .child(sep())
-                    .child(self.button(p, SelectAll, labels.contains(&SelectAll), cx))
-                    .child(self.button(p, FullPath, labels.contains(&FullPath), cx))
-                    .child(self.button(p, Preview, labels.contains(&Preview), cx));
+                    .child(self.button(p, SelectAll, available >= 790., cx))
+                    .child(self.button(p, FullPath, available >= 850., cx))
+                    .child(self.button(p, Preview, available >= 730., cx));
             } else {
                 row = row
-                    .child(self.button(p, New, labels.contains(&New), cx))
+                    .child(self.button(p, New, available >= 680., cx))
                     .child(sep())
-                    .children([Cut, Copy, Paste].map(|c| self.button(p, c, labels.contains(&c), cx)))
+                    .children([Cut, Copy, Paste].map(|c| self.button(p, c, available >= 1010., cx)))
                     .child(sep())
-                    .child(self.button(p, Rename, labels.contains(&Rename), cx))
-                    .child(self.button(p, Preview, labels.contains(&Preview), cx))
-                    .child(self.button(p, Delete, labels.contains(&Delete), cx));
+                    .child(self.button(p, Rename, available >= 880., cx))
+                    .child(self.button(p, Preview, available >= 1100., cx))
+                    .child(self.button(p, Delete, available >= 1100., cx));
             }
             row = row
                 .child(div().flex_1().min_w_0())
-                .child(self.button(p, Split, labels.contains(&Split), cx))
+                .child(self.button(p, Split, available >= 755., cx))
                 .child(
                     line()
                         .id("global-find")
@@ -196,29 +159,14 @@ impl Browser {
                             "Quick search in all scanned locations   Ctrl+Shift+F"
                         )))
                         .child(icon("\u{e721}", SECONDARY, 15.))
-                        .when(show_find, |d| d.child(find))
-                        .when(show_hint, |d| d.child(shortcut("Ctrl+Shift+F")))
+                        .when(available >= 820., |d| d.child(crate::tr!("高速搜尋", "高速検索", "Quick search")))
+                        .when(available >= 1230., |d| d.child(shortcut("Ctrl+Shift+F")))
                         .on_click(
                             cx.listener(|this, _, w, cx| this.space_open(SpacePage::Find, w, cx)),
                         ),
                 );
         }
-        row.when(rail == 0. && !self.space.visible, |d| {
-                d.child(
-                    line()
-                        .id("toolbar-disk")
-                        .size(px(BUTTON_EDGE))
-                        .flex_shrink_0()
-                        .justify_center()
-                        .rounded(px(CONTROL_RADIUS))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(rgb(HOVER)))
-                        .tooltip(tip(crate::tr!("空間分析", "容量分析", "Disk usage")))
-                        .child(icon("\u{e9f9}", SECONDARY, 16.))
-                        .on_click(cx.listener(|this, _, w, cx| this.space_section(w, cx))),
-                )
-            })
-            .when(rail == 0., |d| {
+        row.when(rail == 0., |d| {
                 d.child(
                     line()
                         .id("toolbar-settings")
@@ -265,7 +213,11 @@ impl Browser {
         if let Some(status) = self.drag_footer() {
             return status;
         }
-        let message = self.task_message().unwrap_or_else(|| self.status.clone());
+        let message = if self.pending > 0 {
+            crate::tf!("處理中 {} 項　{}", "{} 件を処理中　{}", "Processing {} · {}", self.pending, self.status)
+        } else {
+            self.status.clone()
+        };
         let (glyph, col) = if self.failed {
             ("\u{e7ba}", RED)
         } else if self.pending > 0 {
@@ -318,18 +270,16 @@ impl Browser {
             let destination = self.panels[1 - self.active].tab();
             let count = self.tab().selected.len();
             let archive = self.tab().archive.is_some();
-            if count > 0 && self.can(Cmd::ToOther) && !self.failed && self.pending == 0 {
+            if count > 0 && !self.failed && self.pending == 0 {
                 footer = footer.child(
                     line()
                         .id("transfer-target")
-                        .max_w(px(272.))
+                        .max_w(px(232.))
                         .min_w_0()
                         .gap(px(6.))
-                        .tooltip(tip(format!("{} → {}", item_count(count), destination.path.display())))
-                        .child(minor(format!("{} →", item_count(count))).flex_shrink_0().text_color(rgb(TEAL)))
+                        .tooltip(tip(destination.path.display().to_string()))
                         .child(icon("\u{e8b7}", GOLD, 14.))
-                        .child(minor(destination.path.display().to_string()).min_w_0()
-                            .text_ellipsis_start().text_color(rgb(SECONDARY))),
+                        .child(minor(title(&destination.path)).text_color(rgb(SECONDARY))),
                 );
             }
             for cmd in [Cmd::ToOther, Cmd::MoveOther] {

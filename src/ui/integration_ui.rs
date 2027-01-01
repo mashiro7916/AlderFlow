@@ -251,7 +251,7 @@ impl Browser {
         cx.notify();
     }
 }
-pub(super) fn windows_in_order(cx: &App) -> Vec<WindowHandle<Browser>> {
+fn windows_in_order(cx: &App) -> Vec<WindowHandle<Browser>> {
     let mut list = cx.window_stack().unwrap_or_default();
     for handle in cx.windows() {
         if !list.iter().any(|h| h.window_id() == handle.window_id()) {
@@ -451,7 +451,6 @@ pub(crate) fn run(rx: async_channel::Receiver<Event>) {
                                 }
                                 (this.route_generation, this.tab().id)
                             });
-                            if routed.is_ok() { crate::update::ready(); }
                             if let Some(done) = done
                                 && let Ok((generation, tab)) = routed
                             {

@@ -230,7 +230,6 @@ impl Browser {
         let Some((row, total)) = s.find.result_row(id) else {
             return base;
         };
-        let stale = s.find.stale(id);
         let expected = Arc::new(row.clone());
         let plan_id = s
             .find
@@ -239,9 +238,7 @@ impl Browser {
         let planned = plan_id.is_some_and(|p| s.plan.contains(&p));
         let safe = plan_id.is_some() && s.cfg.can_plan(row);
         let toggle = safe && !s.running() && !s.scan_queued && s.confirm.is_none();
-        let hint = if stale {
-            space::stale_label()
-        } else if row.online {
+        let hint = if row.online {
             crate::tr!("僅限線上，不會自動下載", "オンラインのみ。自動ダウンロードは行いません", "Online only. This item won’t download automatically.")
         } else if row.dir {
             crate::tr!("資料夾不加入整理清單", "フォルダーは整理リストに追加できません", "Folders can’t be added to the cleanup list")
@@ -348,7 +345,7 @@ impl Browser {
             };
             // Use the existing bounded thumbnail queue and only request the
             // rows GPUI asks us to paint. Never hydrate an online placeholder.
-            let image = if thumbs && !row.online && !stale {
+            let image = if thumbs && !row.online {
                 self.thumbs.picture(&file, LayoutMode::Medium, scale)
             } else {
                 None
@@ -359,7 +356,7 @@ impl Browser {
                 art.child(file_icon(&file).text_size(px(if thumbs { 21. } else { 15. })))
             };
         }
-        let can_preview = !row.online && !stale;
+        let can_preview = !row.online;
         let mut label = line()
             .id("result-name")
             .flex_1()
@@ -393,7 +390,7 @@ impl Browser {
                         .text_size(px(14.))
                         .text_color(rgb(if planned { TEAL } else { INK }))
                         .when(planned, |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .child(if stale { format!("{} · {name}", space::stale_label()) } else { name }),
+                        .child(name),
                 )
                 .when(!wide, |d| {
                     d.child(minor(parent.clone()).text_ellipsis_start())
@@ -408,13 +405,11 @@ impl Browser {
                     }))
                 }),
         );
-        let locate = !stale && (!row.dir || !row.online);
+        let locate = !row.dir || !row.online;
         let reveal = result_button(
             "result-reveal",
             "\u{e8da}",
-            if stale {
-                space::stale_label()
-            } else if !locate {
+            if !locate {
                 crate::tr!("僅限線上", "オンラインのみ", "Online only")
             } else if row.dir {
                 crate::tr!("在 AlderFlow 開啟資料夾", "AlderFlow でフォルダーを開く", "Open folder in AlderFlow")
@@ -434,16 +429,14 @@ impl Browser {
         let basket = result_button(
             "result-basket",
             "\u{e7bf}",
-            if stale {
-                space::stale_label()
-            } else if row.online {
+            if row.online {
                 crate::tr!("僅限線上，無法加入暫存籃", "オンラインのみのため、バスケットに追加できません", "Online-only items can’t be added to the basket")
             } else {
                 crate::tr!("加入暫存籃", "バスケットに追加", "Add to basket")
             },
-            !row.online && !stale,
+            !row.online,
         )
-        .when(!row.online && !stale, |d| {
+        .when(!row.online, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if !this.current_result(n, id, &expected, cx) {
                     return;

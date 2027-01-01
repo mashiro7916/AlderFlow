@@ -5,7 +5,7 @@ use super::dialogs::{
 use crate::ui::workspaces::{SavedLayout, WorkspacePage};
 
 fn action(id: &'static str, glyph: &'static str, label: &'static str, color: u32) -> Stateful<Div> {
-    line().id(id).keyboard_button().size(px(32.)).flex_shrink_0().justify_center()
+    line().id(id).size(px(32.)).flex_shrink_0().justify_center()
         .rounded_md().cursor_pointer().hover(|d| d.bg(rgb(HOVER)))
         .tooltip(tip(label)).child(icon(glyph, color, 15.))
 }
@@ -37,7 +37,7 @@ impl Browser {
             .border_b_1().border_color(rgb(BORDER))
             .when(index.is_none(), |d| d.bg(rgb(SUBTLE)))
             .child(
-                line().id("open").keyboard_button().flex_1().min_w_0().gap_3().px_2().py_1().rounded_md()
+                line().id("open").flex_1().min_w_0().gap_3().px_2().py_1().rounded_md()
                     .cursor_pointer().hover(|d| d.bg(rgb(HOVER)))
                     .child(icon(if index.is_none() { "\u{e72b}" } else { "\u{e8a9}" }, TEAL, 17.))
                     .child(
@@ -52,7 +52,7 @@ impl Browser {
         if let Some(i) = index {
             row = row
                 .child(
-                    line().id("replace").keyboard_button().px_2().h(px(32.)).rounded_md().cursor_pointer()
+                    line().id("replace").px_2().h(px(32.)).rounded_md().cursor_pointer()
                         .flex_shrink_0().text_size(px(13.)).hover(|d| d.bg(rgb(HOVER)))
                         .tooltip(tip(crate::tr!(
                             "改用目前的分頁和暫存籃",

@@ -55,7 +55,6 @@ fn scan_scope(cfg: &Settings, data: &Catalog, c: &Control) -> Result<Catalog, St
             rows.push(row.clone());
         }
     }
-    c.stale.lock().unwrap().extend(data.stale.iter().cloned());
     Catalog::build(rows, c)
 }
 
@@ -89,18 +88,16 @@ pub(super) fn run(
     let file = folder.join("catalog.sqlite3");
     let hash = folder.join("hashes.bin");
     let checkpoint = folder.join("journal.json");
-    c.check()?;
     match task {
         Task::Load => {
             if !file.exists() {
                 return Ok(Output::Index(Catalog::default(), vec![], false));
             }
             c.stage(crate::tr!("載入上次索引", "前回のインデックスを読み込み中", "Loading the previous index"));
-            let (rows, rev) = db::load(&file, c)?;
-            let mut index = Catalog::build(rows, c)?;
-            index.revision = Some(rev);
+            let rows = db::load(&file, c)?;
+            let index = Catalog::build(rows, c)?;
             c.check()?;
-            let snapshots = db::snapshots(&file, c)?;
+            let snapshots = db::snapshots(&file)?;
             c.check()?;
             Ok(Output::Index(index, snapshots, false))
         }
@@ -120,14 +117,10 @@ pub(super) fn run(
             fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
             let mut excluded = cfg.exclude.clone();
             excluded.push(folder.clone());
-            // Another window may have refreshed the shared index since this
-            // panel loaded it. Recover unreadable subtrees from durable rows,
-            // even when no USN checkpoint exists.
-            let previous = if file.try_exists().map_err(|e| e.to_string())?
-                && !db::revision_matches(&file, data.revision)?
-            {
+            // Preserve incremental updates even if "Update" was the first manual action.
+            let previous = if data.rows.is_empty() && file.is_file() && checkpoint.is_file() {
                 c.stage("準備增量更新，讀取上次索引");
-                Some(db::load(&file, c)?.0)
+                Some(db::load(&file, c)?)
             } else {
                 None
             };
@@ -140,12 +133,11 @@ pub(super) fn run(
             )?;
             drop(previous);
             c.check()?;
-            let mut catalog = Catalog::build(rows, c)?;
+            let catalog = Catalog::build(rows, c)?;
             c.check()?;
-            let (ids, rev) = db::save(&file, &catalog.rows, c)?;
-            catalog.revision = Some(rev);
+            db::save(&file, &catalog.rows, c)?;
             scan::commit(&checkpoint);
-            Ok(Output::Index(catalog, ids, true))
+            Ok(Output::Index(catalog, db::snapshots(&file)?, true))
         }
         Task::Find => {
             if data.rows.is_empty() {
@@ -173,10 +165,10 @@ pub(super) fn run(
                 return Err(crate::tr!("尚無可比較的索引。", "比較できるインデックスがまだありません。", "No index is available to compare yet.").into());
             }
             c.stage(crate::tr!("讀取容量快照", "容量のスナップショットを読み込み中", "Loading usage snapshots"));
-            if matches!(task, Task::Save) {
-                return Ok(Output::History(db::snapshot(&file, c)?, None));
-            }
-            let diff = {
+            let diff = if matches!(task, Task::Save) {
+                db::snapshot(&file)?;
+                None
+            } else {
                 let from = start.ok_or(crate::tr!("請選擇基準快照", "基準のスナップショットを選択してください", "Select a baseline snapshot"))?;
                 if end.is_some_and(|e| e <= from) {
                     return Err(crate::tr!(
@@ -185,22 +177,19 @@ pub(super) fn run(
                         "The end time must be later than the baseline snapshot."
                     ).into());
                 }
-                Some(Changes::build(db::changes(&file, from, end, c)?, c)?)
+                Some(Changes::build(db::changes(&file, from, end)?))
             };
-            Ok(Output::History(db::snapshots(&file, c)?, diff))
+            Ok(Output::History(db::snapshots(&file)?, diff))
         }
         Task::Clear => {
-            db::clear(&file, c)?;
-            // Deletion is durable now. Report cache failures separately,
-            // and still reset the panel to match the database on disk.
-            c.stage(crate::tr!("索引已清除，正在移除快取", "削除完了。キャッシュを削除中", "Index cleared. Removing caches"));
-            if let Err(e) = db::features::clear(&folder) {
-                c.warnings.lock().unwrap().push(e);
+            if file.exists() {
+                db::clear(&file)?;
             }
+            db::features::clear(&folder)?;
             for p in [hash, checkpoint] {
                 if let Err(e) = fs::remove_file(&p) {
                     if e.kind() != std::io::ErrorKind::NotFound {
-                        c.warnings.lock().unwrap().push(format!("{} · {e}", p.display()));
+                        return Err(e.to_string());
                     }
                 }
             }

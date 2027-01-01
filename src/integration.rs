@@ -204,14 +204,14 @@ pub fn alert(text: &str) {
 // A complete all-off selection must also release this installation's old verbs.
 fn setup_options(args: &[OsString]) -> Result<Options, String> {
     let [raw] = args else {
-        return Err(crate::tr!("安裝精靈必須提供一組 Windows 整合設定。", "セットアップには Windows 連携設定が必要です。", "Setup must provide a set of Windows integration settings.").into());
+        return Err("安裝精靈必須提供一組 Windows 整合設定。".into());
     };
-    let value = raw.to_str().ok_or(crate::tr!("安裝精靈傳入的 Windows 整合設定編碼無效。", "セットアップから渡された Windows 連携設定の文字コードが無効です。", "The Windows integration settings from setup have an invalid encoding."))?.as_bytes();
+    let value = raw.to_str().ok_or("安裝精靈傳入的 Windows 整合設定編碼無效。")?.as_bytes();
     if value.len() != 8
         || !matches!(value[0], b'0'..=b'2')
         || !value[1..].iter().all(|&b| matches!(b, b'0' | b'1'))
     {
-        return Err(crate::tr!("安裝精靈傳入的 Windows 整合選項無效。", "セットアップから渡された Windows 連携オプションが無効です。", "Setup supplied invalid Windows integration options.").into());
+        return Err("安裝精靈傳入的 Windows 整合選項無效。".into());
     }
     Ok(Options {
         folders: value[1] == b'1',
@@ -227,20 +227,13 @@ fn setup_options(args: &[OsString]) -> Result<Options, String> {
 pub fn run() -> Result<(), String> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let verb = args.first().and_then(|s| s.to_str()).unwrap_or("");
-    // Setup runs without loading a window or the user's saved preferences.
-    if matches!(verb, "--setup-apply" | "--uninstall-restore")
-        && let Ok(code) = std::env::var("ALDERFLOW_SETUP_LANGUAGE")
-        && let Some(language) = crate::language::Language::from_code(&code)
-    {
-        language.set_current();
-    }
     if crate::storage::portable() && matches!(verb, "--restore" | "--enable-all" | "--background" | "--settings" | "--setup-apply") {
-        return Err(crate::tr!("攜帶版不修改 Windows 設定。需要系統整合時請使用安裝版。", "ポータブル版では Windows の設定を変更できません。Windows 連携にはインストール版を使用してください。", "The portable edition cannot change Windows settings. Use the installed edition for Windows integration.").into());
+        return Err("攜帶版不修改 Windows 設定。需要系統整合時請使用安裝版。".into());
     }
     crate::storage::prepare()?;
     if verb == "--setup-apply" {
         if !crate::storage::installed() || crate::storage::portable() {
-            return Err(crate::tr!("只有安裝版能套用安裝精靈的 Windows 整合設定。", "セットアップの Windows 連携設定を適用できるのはインストール版のみです。", "Only the installed edition can apply Windows integration settings from setup.").into());
+            return Err("只有安裝版能套用安裝精靈的 Windows 整合設定。".into());
         }
         let options = setup_options(&args[1..])?;
         reg::apply_from_setup(&options)?;
@@ -282,7 +275,6 @@ pub fn run() -> Result<(), String> {
         Some(request(&args)?)
     };
     if let Some((guard, rx)) = host::connect(first)? {
-        if background { crate::update::ready(); }
         crate::ui::run(rx);
         shell_window::shutdown();
         drop(guard);

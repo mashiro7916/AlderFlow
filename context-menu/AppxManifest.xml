@@ -6,11 +6,11 @@
     xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
     IgnorableNamespaces="uap com desktop4 desktop5 rescap">
-  <Identity Name="AlderFiles.ContextMenu" Publisher="CN=AlderFiles Local Context Menu" Version="1.0.7.0" ProcessorArchitecture="x64" />
+  <Identity Name="AlderFiles.ContextMenu" Publisher="CN=AlderFiles Local Context Menu" Version="1.0.6.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>AlderFlow Context Menu</DisplayName>
+    <DisplayName>AlderFlow 右鍵選單</DisplayName>
     <PublisherDisplayName>AlderFlow</PublisherDisplayName>
-    <Description>AlderFlow for Windows 11</Description>
+    <Description>從 Windows 11 的右鍵選單在 AlderFlow 中開啟資料夾或定位檔案與捷徑目標。</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Resources><Resource Language="zh-TW" /></Resources>
@@ -19,13 +19,13 @@
   </Dependencies>
   <Applications>
     <Application Id="AlderFilesMenu" Executable="AlderFlowMenu.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="AlderFlow" Description="AlderFlow"
+      <uap:VisualElements DisplayName="AlderFlow" Description="使用 AlderFlow 開啟"
           BackgroundColor="transparent" Square44x44Logo="Assets\Small.png"
           Square150x150Logo="Assets\Medium.png" AppListEntry="none" />
       <Extensions>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="AlderFlow Context Menu">
+            <com:SurrogateServer DisplayName="AlderFlow 右鍵選單">
               <com:Class Id="6B98AB45-260C-4A84-B12D-7E24F2640B83" Path="AlderFlowCommand.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>

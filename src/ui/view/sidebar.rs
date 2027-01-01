@@ -27,7 +27,7 @@ impl Browser {
             .pl(px(12.))
             .pr(px(8.))
             .cursor_pointer()
-            .text_size(px(14.))
+            .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(if active { PAPER } else { SECONDARY }))
             .when(active, |d| d.bg(rgb(TEAL)))

@@ -10,23 +10,6 @@ internal static partial class Setup
 {
     static string InstallKey;
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    static extern ushort GetUserDefaultUILanguage();
-
-    static string L(string zh, string ja, string en)
-    {
-        switch (Environment.GetEnvironmentVariable("ALDERFLOW_SETUP_LANGUAGE")) {
-            case "zh-TW": return zh;
-            case "ja": return ja;
-            case "en": return en;
-        }
-        switch (GetUserDefaultUILanguage() & 0x03ff) {
-            case 0x04: return zh;
-            case 0x11: return ja;
-            default: return en;
-        }
-    }
-
     static string GetValue(string key, string name)
     {
         using (var k = Registry.CurrentUser.OpenSubKey(key))
@@ -42,9 +25,7 @@ internal static partial class Setup
     {
         using (var data = Assembly.GetExecutingAssembly().GetManifestResourceStream("menu.msix"))
         using (var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-            if (data == null) throw new IOException(L("缺少內建的右鍵選單套件。",
-                "内蔵のコンテキスト メニュー パッケージが見つかりません。",
-                "The embedded context menu package is missing."));
+            if (data == null) throw new IOException("缺少內建的右鍵選單套件。");
             data.CopyTo(file);
         }
     }

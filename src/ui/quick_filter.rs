@@ -5,7 +5,7 @@ use std::{collections::HashMap, ops::Index};
 
 #[derive(Default)]
 pub(super) struct Listing {
-    rows: Arc<Vec<Entry>>,
+    rows: Vec<Entry>,
     filter: Option<Filter>,
 }
 
@@ -14,11 +14,6 @@ struct Filter {
     // Unlike the draft checkbox, this changes only on Enter or when leaving
     // recursive results. A submitted search can have an empty name.
     submitted: bool,
-    large: bool,
-    pending: bool,
-    task: Option<Cancel>,
-    // Reuse the last name matches independently of the extension facet.
-    previous: Option<(String, Arc<Vec<usize>>)>,
     text: String,
     extension: Option<String>,
     // Fold the names once per listing. Offsets and extension IDs keep the
@@ -32,78 +27,9 @@ struct Filter {
 }
 
 const DIRECTORY: usize = usize::MAX;
-const BACKGROUND_AT: usize = 4096;
-
-struct Cancel(Arc<AtomicBool>);
-impl Drop for Cancel {
-    fn drop(&mut self) { self.0.store(true, Ordering::Release); }
-}
-
-struct Projection {
-    needle: String,
-    matches: Arc<Vec<usize>>,
-    shown: Vec<usize>,
-    facets: Vec<(String, usize)>,
-}
-
-// Walk the shared rows directly. Only one previous projection is retained.
-// Prefix refinement can skip every row excluded by the previous name query.
-fn project(
-    rows: &[Entry], needle: String, extension: Option<String>,
-    candidates: Option<Arc<Vec<usize>>>, stop: &AtomicBool,
-) -> Option<Projection> {
-    let mut counts = HashMap::<String, usize>::new();
-    let mut matched = Vec::new();
-    let mut shown = Vec::new();
-    let mut name = String::new();
-    let len = candidates.as_ref().map_or(rows.len(), |v| v.len());
-    for n in 0..len {
-        if n % 128 == 0 && stop.load(Ordering::Acquire) { return None; }
-        let i = candidates.as_ref().map_or(n, |v| v[n]);
-        let row = &rows[i];
-        name.clear();
-        if row.name.is_ascii() {
-            name.push_str(&row.name);
-            name.make_ascii_lowercase();
-        } else {
-            name.push_str(&row.name.to_lowercase());
-        }
-        if !needle.is_empty() && !name.contains(&needle) { continue; }
-        matched.push(i);
-        let ext = if row.dir { None } else {
-            let value = Path::new(&name).extension().and_then(|s| s.to_str()).unwrap_or("");
-            if let Some(count) = counts.get_mut(value) {
-                *count += 1;
-            } else {
-                counts.insert(value.to_owned(), 1);
-            }
-            Some(value)
-        };
-        if extension.is_none() || ext == extension.as_deref() { shown.push(i); }
-    }
-    if stop.load(Ordering::Acquire) { return None; }
-    if let Some(ext) = extension { counts.entry(ext).or_default(); }
-    let mut facets: Vec<_> = counts.into_iter().collect();
-    facets.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Some(Projection { needle, matches: Arc::new(matched), shown, facets })
-}
 
 impl Filter {
     fn rebuild(&mut self, rows: &[Entry]) {
-        self.task = None;
-        self.previous = None;
-        self.pending = false;
-        self.large = rows.len() >= BACKGROUND_AT;
-        if self.large {
-            self.names = String::new();
-            self.keys = Vec::new();
-            self.types = HashMap::new();
-            self.facets.clear();
-            self.matches = 0;
-            self.shown.clear();
-            self.pending = true;
-            return;
-        }
         self.names.clear();
         self.keys.clear();
         self.types.clear();
@@ -136,11 +62,6 @@ impl Filter {
     }
 
     fn apply(&mut self) {
-        if self.large {
-            self.task = None;
-            self.pending = true;
-            return;
-        }
         let needle = self.text.trim().to_lowercase();
         let mut counts = vec![0_usize; self.types.len()];
         let wanted = self.extension.as_ref().and_then(|s| self.types.get(s)).copied();
@@ -177,9 +98,6 @@ impl Filter {
 impl Listing {
     pub(super) fn all(&self) -> &[Entry] { &self.rows }
     pub(super) fn total(&self) -> usize { self.rows.len() }
-    pub(super) fn filter_pending(&self) -> bool {
-        self.filter.as_ref().is_some_and(|f| f.pending)
-    }
     pub(super) fn filtering(&self) -> bool { self.filter.is_some() }
     pub(super) fn constrained(&self) -> bool {
         self.filter.as_ref().is_some_and(|f| !f.text.trim().is_empty() || f.extension.is_some())
@@ -223,17 +141,17 @@ impl Listing {
         }
     }
     pub(super) fn replace(&mut self, rows: Vec<Entry>) {
-        self.rows = Arc::new(rows);
+        self.rows = rows;
         self.rebuild();
     }
     pub(super) fn extend(&mut self, rows: Vec<Entry>) {
         if !rows.is_empty() {
-            Arc::make_mut(&mut self.rows).extend(rows);
+            self.rows.extend(rows);
             self.rebuild();
         }
     }
     pub(super) fn clear(&mut self) {
-        self.rows = Arc::default();
+        self.rows.clear();
         self.rebuild();
     }
 }
@@ -260,12 +178,10 @@ impl Tab {
         let cursor = self.cursor.and_then(map);
         let anchor = self.anchor.and_then(map);
         if let Some(mut targets) = order {
-            if let Some(f) = &mut self.entries.filter { f.task = None; }
-            let rows = Arc::make_mut(&mut self.entries.rows);
             for i in 0..targets.len() {
                 while targets[i] != i {
                     let j = targets[i];
-                    rows.swap(i, j);
+                    self.entries.rows.swap(i, j);
                     targets.swap(i, j);
                 }
             }
@@ -379,51 +295,9 @@ impl Browser {
 
     // Editors belong to panes. The text, type restriction and projected rows
     // belong to tabs and survive switching panes, rescans and sorting.
-    fn schedule_filter(&mut self, p: usize, cx: &mut Cx) {
-        let tab = self.panels[p].tab_mut();
-        let id = tab.id;
-        let Some(f) = tab.entries.filter.as_mut() else { return };
-        if !f.pending || f.task.is_some() { return; }
-        let stop = Arc::new(AtomicBool::new(false));
-        let rows = tab.entries.rows.clone();
-        let needle = f.text.trim().to_lowercase();
-        let extension = f.extension.clone();
-        let previous = f.previous.as_ref()
-            .filter(|(query, _)| needle.starts_with(query.as_str()))
-            .map(|(_, hits)| hits.clone());
-        f.task = Some(Cancel(stop.clone()));
-        let check = stop.clone();
-        let task = cx.background_spawn(async move {
-            if check.load(Ordering::Acquire) { return None; }
-            project(&rows, needle, extension, previous, &check)
-        });
-        cx.spawn(async move |this, cx| {
-            let Some(result) = task.await else { return };
-            if stop.load(Ordering::Acquire) { return; }
-            let _ = this.update(cx, |this, cx| {
-                let Some(tab) = this.panels.iter_mut().flat_map(|pane| &mut pane.tabs)
-                    .find(|tab| tab.id == id) else { return };
-                if !tab.entries.filter.as_ref().and_then(|f| f.task.as_ref())
-                    .is_some_and(|running| Arc::ptr_eq(&running.0, &stop)) { return; }
-                // Swap the projection and remap selection as one UI operation.
-                tab.change_view(None, |list| {
-                    let Some(f) = &mut list.filter else { return };
-                    f.task = None;
-                    f.pending = false;
-                    f.matches = result.matches.len();
-                    f.previous = Some((result.needle, result.matches));
-                    f.shown = result.shown;
-                    f.facets = result.facets;
-                });
-                cx.notify();
-            });
-        }).detach();
-    }
-
     pub(super) fn sync_filter_inputs(&mut self, cx: &mut Cx) {
         let placeholder = crate::tr!("搜尋檔案…", "ファイルを検索…", "Search files…");
         for p in 0..2 {
-            self.schedule_filter(p, cx);
             let t = self.panels[p].tab();
             let changed = self.filter_owners[p] != t.id;
             self.filter_owners[p] = t.id;

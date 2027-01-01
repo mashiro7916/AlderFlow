@@ -35,9 +35,9 @@ impl Browser {
         if let Some(reason) = owner.blocked.clone() {
             end = end.text_color(rgb(DIM)).border_color(rgb(BORDER)).tooltip(tip(reason));
         } else {
-            end = end.keyboard_button()
+            end = end
                 .cursor_pointer()
-                .hover(|d| d.bg(rgb(DANGER_WASH)))
+                .hover(|d| d.bg(rgb(0xfce9e8)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.lock_panel.busy
                         && this
@@ -53,7 +53,7 @@ impl Browser {
         }
         let mut open = action("owner-folder", crate::tr!("開啟程式位置", "ファイルの場所を開く", "Open file location"), TEAL);
         if let (Some(dir), Some(executable)) = (parent, owner.path.clone()) {
-            open = open.keyboard_button()
+            open = open
                 .cursor_pointer()
                 .hover(|d| d.bg(rgb(MINT)))
                 .on_click(cx.listener(move |this, _, w, cx| {

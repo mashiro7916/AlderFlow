@@ -39,7 +39,6 @@ pub(crate) fn configure(enabled: bool) -> Result<MenuResult, String> {
             return Err(io::Error::other(crate::tr!("選單元件內容不符，已停止註冊。", "メニューコンポーネントが一致しないため、登録を中止しました。", "Menu component mismatch. Registration stopped.")));
         }
         Command::new(&path)
-            .env("ALDERFLOW_SETUP_LANGUAGE", crate::language::Language::current().code())
             .current_dir(&folder)
             .arg(if crate::storage::installed() { "installed" } else { "development" })
             .arg(if enabled { "enable" } else { "disable" })

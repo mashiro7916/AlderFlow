@@ -5,8 +5,6 @@ use super::*;
 pub(super) struct Session {
     #[serde(skip_serializing_if = "Option::is_none")]
     portable_source: Option<PortableSource>,
-    #[serde(skip)]
-    pub(super) recovery: Option<String>,
     pub(super) theme: Theme,
     pub(super) prefs: Preferences,
     pub(super) tree: view::folder_tree::TreePrefs,
@@ -144,154 +142,20 @@ impl Session {
     }
 
     fn read() -> Self {
-        let (mut value, warning) = read_settings::<Self>(settings_file());
-        value.recovery = warning;
-        value
+        settings_file()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
-
     pub(super) fn write(&self) -> Result<(), String> {
         let p = settings_file().ok_or(crate::tr!("無法取得本機設定目錄", "設定フォルダーが見つかりません。", "Cannot find the settings folder."))?;
-        write_settings(&p, self)
+        fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+        let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, serde_json::to_vec(self).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        fs::rename(tmp, p).map_err(|e| e.to_string())
     }
 }
-
-// Keep malformed JSON byte-for-byte before allowing a new file to replace
-// it. Never silently overwrite either an unreadable file or an older backup.
-pub(super) fn read_settings<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> (T, Option<String>) {
-    let Some(path) = path else { return (T::default(), None) };
-    let message = match fs::read(&path) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(value) => return (value, None),
-            Err(_) => {
-                let backup = path.with_extension("json.bak");
-                let saved = preserve(&backup, &bytes).is_ok();
-                if saved {
-                    crate::tf!("設定損毀，暫用預設值。可修復 {} 後還原。", "設定が破損しています。初期値を使用します。{} を修復して復元できます。", "Settings are damaged. Using defaults. Repair {} to restore them.", backup.display())
-                } else {
-                    crate::tf!("設定損毀，已保留原檔。請先修復 {}。", "設定が破損しています。元のファイル {} を修復してください。", "Damaged settings preserved. Repair {} before saving.", path.display())
-                }
-            }
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (T::default(), None),
-        Err(e) => crate::tf!("無法讀取設定 {}。{e}", "設定 {} を読み込めません。{e}", "Cannot read settings at {}. {e}", path.display()),
-    };
-    (T::default(), Some(message))
-}
-
-fn preserve(backup: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if backup.try_exists()? {
-        return if fs::read(backup)? == bytes { Ok(()) } else {
-            Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, backup.display().to_string()))
-        };
-    }
-    let mut tmp = tempfile::NamedTempFile::new_in(backup.parent().unwrap())?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist_noclobber(backup).map_err(|e| e.error)?;
-    Ok(())
-}
-
-pub(super) fn write_settings<T: Serialize + serde::de::DeserializeOwned>(path: &Path, data: &T) -> Result<(), String> {
-    let dir = path.parent().unwrap();
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    match fs::read(path) {
-        Ok(bytes) if serde_json::from_slice::<T>(&bytes).is_err() => {
-            preserve(&path.with_extension("json.bak"), &bytes).map_err(|e| crate::tf!(
-                "無法備份，原設定未變更。{e}", "バックアップできないため設定は変更されませんでした。{e}",
-                "Could not back up settings. The original is unchanged. {e}"
-            ))?;
-        }
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-        _ => {}
-    }
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    serde_json::to_writer(tmp.as_file_mut(), data).map_err(|e| e.to_string())?;
-    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
-    tmp.persist(path).map_err(|e| e.error.to_string())?;
-    Ok(())
-}
-
-// The foreground thread owns one profile. Window geometry, open folders,
-// selection and the basket are deliberately absent from the shared state.
-struct Profile {
-    prefs: Preferences,
-    theme: Theme,
-    hidden: bool,
-    pins: Vec<PathBuf>,
-    frequent: Vec<PathBuf>,
-}
-
-thread_local! {
-    static PROFILE: std::cell::RefCell<Option<std::rc::Rc<Profile>>> = const { std::cell::RefCell::new(None) };
-}
-
-impl Profile {
-    fn apply(&self, session: &mut Session) {
-        session.theme = self.theme;
-        session.prefs = self.prefs.clone();
-        session.hidden = self.hidden;
-        session.pins = self.pins.iter().map(|p| encoded(p)).collect();
-        session.frequent_files = self.frequent.iter().map(|p| encoded(p)).collect();
-    }
-}
-
-impl Browser {
-    pub(super) fn publish_profile(&mut self, cx: &mut Cx) -> Result<(), String> {
-        self.prefs.language = crate::language::Language::current();
-        let shared = std::rc::Rc::new(Profile {
-            prefs: self.prefs.clone(), theme: self.theme, hidden: self.hidden,
-            pins: self.pins.clone(), frequent: self.frequent_files.paths().to_vec(),
-        });
-        PROFILE.with(|p| p.replace(Some(shared.clone())));
-        // A preference edit must not replace the last saved window layout.
-        let mut saved = Session::read();
-        saved.adapt_portable_paths();
-        saved.portable_source = PortableSource::current();
-        shared.apply(&mut saved);
-        // Never re-enter a borrowed window in its own input callback.
-        cx.spawn(async move |_, app| {
-            if !PROFILE.with(|p| p.borrow().as_ref().is_some_and(|s| std::rc::Rc::ptr_eq(s, &shared))) {
-                return;
-            }
-            for h in app.update(|cx| integration_ui::windows_in_order(cx)) {
-                let _ = h.update(app, |this, win, cx| {
-                    if this.prefs.tags_enabled != shared.prefs.tags_enabled {
-                        this.tags = tags::Tags::load(shared.prefs.tags_enabled);
-                    }
-                    if this.prefs.update_channel != shared.prefs.update_channel
-                        || this.prefs.newer_versions_only != shared.prefs.newer_versions_only {
-                        this.settings.update.cancel();
-                    }
-                    this.prefs = shared.prefs.clone();
-                    this.theme = shared.theme;
-                    this.theme.apply(win);
-                    this.pins.clone_from(&shared.pins);
-                    this.frequent_files = frequent::SavedFiles::new(shared.frequent.iter().cloned());
-                    if this.hidden != shared.hidden {
-                        this.hidden = shared.hidden;
-                        this.reload_visibility(cx);
-                    }
-                    cx.notify();
-                });
-            }
-        }).detach();
-        saved.write()
-    }
-
-    pub(super) fn reload_visibility(&mut self, cx: &mut Cx) {
-        for pane in &mut self.panels {
-            for t in &mut pane.tabs {
-                t.cancel.store(true, Ordering::Relaxed);
-                t.invalidate_rows();
-                t.busy = false;
-            }
-        }
-        self.load(0, cx);
-        self.load(1, cx);
-    }
-}
-
 pub(super) fn initial_panes() -> ([Pane; 2], Places, Session) {
     let locations = model::places();
     let fallback = std::env::var_os("USERPROFILE")
@@ -305,14 +169,11 @@ pub(super) fn initial_panes() -> ([Pane; 2], Places, Session) {
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| home.clone());
     let mut session = Session::read();
-    session.adapt_portable_paths();
-    PROFILE.with(|p| {
-        if let Some(shared) = p.borrow().as_ref() { shared.apply(&mut session); }
-    });
     session.prefs.language.set_current();
     if !session.prefs.restore_tabs {
         session.dirs = Default::default();
     }
+    session.adapt_portable_paths();
     // Preserve folders selected in versions that offered known locations as presets.
     let legacy_folder = match &session.prefs.new_tab {
         NewTabFolder::Home => Some("使用者主目錄"),
@@ -372,10 +233,7 @@ impl Browser {
             frequent_files: self.frequent_files.paths().iter().map(|p| encoded(p)).collect(),
             ..Session::default()
         };
-        PROFILE.with(|p| {
-            if let Some(shared) = p.borrow().as_ref() { shared.apply(&mut session); }
-        });
-        if session.prefs.restore_tabs {
+        if self.prefs.restore_tabs {
             for (i, pane) in self.panels.iter().enumerate() {
                 session.indices[i] = pane.at;
                 for tab in &pane.tabs {

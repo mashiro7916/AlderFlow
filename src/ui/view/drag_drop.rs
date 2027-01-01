@@ -78,22 +78,16 @@ fn same_path(a: &Path, b: &Path) -> bool {
     a == b || a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
 }
 
-enum Origin {
-    Local,
-    External,
-    Archive(ArchiveDrag),
-}
-
 struct Incoming {
     files: DragFiles,
-    origin: Origin,
+    archive: Option<ArchiveDrag>,
 }
 
 impl Incoming {
     fn local(files: &DragFiles) -> Self {
         Self {
             files: files.clone(),
-            origin: Origin::Local,
+            archive: None,
         }
     }
 
@@ -102,14 +96,14 @@ impl Incoming {
             files: DragFiles(Arc::new(
                 files.paths().iter().cloned().map(|p| (p, false)).collect(),
             )),
-            origin: Origin::External,
+            archive: None,
         }
     }
 
     fn packed(drag: &ArchiveDrag) -> Self {
         Self {
             files: drag.files.clone(),
-            origin: Origin::Archive(drag.clone()),
+            archive: Some(drag.clone()),
         }
     }
 
@@ -120,7 +114,7 @@ impl Incoming {
         if self.files.0.is_empty() {
             return Effect::Blocked(crate::tr!("沒有可拖曳的項目", "ドラッグできる項目がありません", "No items to drag"));
         }
-        if matches!(&self.origin, Origin::Archive(_)) {
+        if self.archive.is_some() {
             return Effect::Extract;
         }
         let items = &self.files.0;
@@ -136,11 +130,7 @@ impl Incoming {
                 "Can’t drop an item into itself or a subfolder"
             ));
         }
-        // GPUI ExternalPaths only retains paths, not the OLE allowed effects.
-        // Neither Shift nor the drive letter grants permission to move originals.
-        if matches!(&self.origin, Origin::External)
-            || keys.copy
-            || (!keys.move_files && !items.iter().all(|(p, _)| same_drive(p, &dest.path)))
+        if keys.copy || (!keys.move_files && !items.iter().all(|(p, _)| same_drive(p, &dest.path)))
         {
             return Effect::Copy;
         }
@@ -446,7 +436,7 @@ impl Browser {
                 self.transfer_files(paths, dest.path.clone(), effect == Effect::Move);
             }
             Effect::Extract => {
-                if let Origin::Archive(drag) = input.origin {
+                if let Some(drag) = input.archive {
                     let request =
                         Extraction::inside(drag.index, drag.base, paths, dest.path.clone());
                     self.prompt(Modal::Extract(request), w, cx);
@@ -493,14 +483,7 @@ impl Browser {
                         .text_color(rgb(INK))
                         .child(h.target.path.display().to_string()),
                 )
-                .when(matches!(&input.origin, Origin::External) && h.effect == Effect::Copy, |d| {
-                    d.child(minor(crate::tr!(
-                        "從外部拖入僅複製",
-                        "外部からはコピーのみ",
-                        "External drops are copy-only"
-                    )))
-                })
-                .when(matches!(&input.origin, Origin::Local), |d| {
+                .when(input.archive.is_none(), |d| {
                     d.child(minor(crate::tr!(
                         "Ctrl 複製　Shift 移動",
                         "Ctrl でコピー　Shift で移動",

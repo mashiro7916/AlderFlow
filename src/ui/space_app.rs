@@ -202,7 +202,6 @@ pub(crate) struct SpacePanel {
     pub compare_queued: bool,
     pub page: Page,
     pub cfg: Settings,
-    saved_cfg: Settings,
     pub data: Arc<Catalog>,
     pub task: Option<Arc<Control>>,
     pub status: String,
@@ -259,7 +258,10 @@ fn pref_file() -> Option<PathBuf> {
 }
 impl SpacePanel {
     pub(super) fn new(cx: &mut Cx) -> Self {
-        let (cfg, recovery) = session::read_settings::<Settings>(pref_file());
+        let cfg: Settings = pref_file()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         let query = cx.new(|cx| Input::new(String::new(), crate::tr!(
             "搜尋檔名、資料夾或路徑",
             "ファイル名、フォルダー、パスを検索",
@@ -298,15 +300,16 @@ impl SpacePanel {
             index_work: None,
             compare_queued: false,
             page: Page::Home,
-            saved_cfg: cfg.clone(),
             cfg,
             data: Arc::new(Catalog::default()),
             task: None,
-            warn: recovery.is_some(),
-            status: recovery.unwrap_or_else(|| crate::tr!(
-                "選擇磁碟或資料夾後按「掃描」。", "ドライブまたはフォルダーを選択して「スキャン」を押してください。",
-                "Choose a drive or folder, then select Scan."
-            ).into()),
+            status: if space::DUPLICATE_ANALYSIS {
+                "選擇磁碟或資料夾後按「掃描」。也可直接到「重複檔案」選擇要比對的位置。"
+            } else {
+                "選擇磁碟或資料夾後按「掃描」。"
+            }
+            .into(),
+            warn: false,
             skipped: 0,
             folder: None,
             kinds: None,
@@ -345,46 +348,20 @@ impl SpacePanel {
     }
     pub fn save(&mut self) {
         let Some(file) = pref_file() else { return };
-        if let Err(e) = self.save_changes(&file) {
+        let write = || -> Result<(), String> {
+            fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+            let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+            fs::write(
+                &tmp,
+                serde_json::to_vec(&self.cfg).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            fs::rename(tmp, &file).map_err(|e| e.to_string())
+        };
+        if let Err(e) = write() {
             self.error(crate::tf!("無法儲存分析設定。{e}", "分析設定を保存できません。{e}", "Couldn’t save analysis settings. {e}"))
         }
     }
-    // Merge only fields edited in this window. A background scan updating
-    // its timestamp cannot roll back a newer list of roots or protected paths.
-    fn save_changes(&mut self, file: &Path) -> Result<(), String> {
-        let (latest, _) = session::read_settings::<Settings>(Some(file.to_path_buf()));
-        let encode = |cfg: &Settings| serde_json::to_value(cfg).map_err(|e| e.to_string());
-        let base = encode(&self.saved_cfg)?;
-        let edits = encode(&self.cfg)?;
-        let mut merged = encode(&latest)?;
-        let changed_elsewhere = || crate::tr!(
-            "另一個視窗已更改相同設定，請重新開啟視窗後再試。",
-            "別のウィンドウで同じ設定が変更されました。ウィンドウを開き直してください。",
-            "Another window changed the same setting. Reopen this window before trying again."
-        ).to_owned();
-        if latest.location != self.saved_cfg.location && latest.location != self.cfg.location {
-            return Err(changed_elsewhere());
-        }
-        let before = base.as_object().ok_or_else(changed_elsewhere)?;
-        let after = edits.as_object().ok_or_else(changed_elsewhere)?;
-        let target = merged.as_object_mut().ok_or_else(changed_elsewhere)?;
-        for key in before.keys().chain(after.keys()) {
-            if before.get(key) == after.get(key) { continue; }
-            if target.get(key) != before.get(key) && target.get(key) != after.get(key) && key != "last" {
-                return Err(changed_elsewhere());
-            }
-            match after.get(key) {
-                Some(v) => { target.insert(key.clone(), v.clone()); }
-                None => { target.remove(key); }
-            }
-        }
-        let committed: Settings = serde_json::from_value(merged).map_err(|e| e.to_string())?;
-        session::write_settings(file, &committed)?;
-        self.saved_cfg = committed.clone();
-        self.cfg = committed;
-        Ok(())
-    }
-
     pub fn info(&mut self, t: impl Into<String>) {
         self.status = t.into();
         self.warn = false
@@ -535,7 +512,6 @@ impl SpacePanel {
         if !keep.is_empty() {
             for (i, row) in self.data.rows.iter().enumerate() {
                 if keep.get(&row.path) == Some(&(row.identity, row.size, row.modified))
-                    && !self.data.is_stale(i)
                     && self.cfg.can_plan(row)
                 {
                     self.plan.insert(i);

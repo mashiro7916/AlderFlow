@@ -3,7 +3,6 @@ pub(crate) mod basket_zip;
 mod reader;
 
 use crate::model::{self, Entry};
-use crate::history::{Effect, undo::{self, Created}};
 use reader::{Member, Reader};
 use std::{
     collections::BTreeMap,
@@ -354,7 +353,7 @@ impl Archive {
         base: &Path,
         selected: &[PathBuf],
         dest: &Path,
-    ) -> Result<Vec<Effect>, String> {
+    ) -> Result<Vec<PathBuf>, String> {
         let _guard = self.guard()?;
         let base_id = self.directory(base)?;
         let folder = &self.nodes[base_id];
@@ -434,14 +433,12 @@ impl Archive {
             ).into());
         }
         let mut stage = Stage::create(&destination)?;
-        let mut created = Created::default();
-        self.unpack_into(&stage.path, folder, &selected_nodes, &mut created)?;
-        stage.publish(&destination, &outputs, &self.path, &created)
+        self.unpack_into(&stage.path, folder, &selected_nodes)?;
+        stage.publish(&destination, &outputs)?;
+        Ok(outputs)
     }
 
-    fn unpack_into(
-        &self, stage: &Path, base: &Node, selected: &[bool], created: &mut Created,
-    ) -> Result<(), String> {
+    fn unpack_into(&self, stage: &Path, base: &Node, selected: &[bool]) -> Result<(), String> {
         let _stage_guard = pin_directory(stage)?;
         let mut folders = Vec::new();
         let output = |node: &Node| -> Result<PathBuf, String> {
@@ -466,7 +463,6 @@ impl Archive {
                         "Couldn’t create folder “{}”. {e}"
                     , node.relative.display()))?;
                 folders.push(pin_directory(&path)?);
-                created.observe(&path);
             }
         }
         let mut reader = Reader::open(&self.path)?;
@@ -476,13 +472,12 @@ impl Archive {
             if !selected[id] || node.dir {
                 continue;
             }
-            let path = output(node)?;
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .share_mode(0)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-                .open(&path)
+                .open(output(node)?)
                 .map_err(|e| crate::tf!("無法建立檔案「{}」：{e}", "ファイル「{}」を作成できません。{e}", "Couldn’t create file “{}”. {e}", node.relative.display()))?;
             if reader.copy_to(&mut file, node.size)? != node.size {
                 return Err(crate::tf!("解壓資料長度不符：{}", "展開したデータの長さが一致しません。{}", "Extracted data length mismatch. {}", node.relative.display()));
@@ -492,8 +487,6 @@ impl Archive {
                 "展開したデータの書き込みを完了できません。{e}",
                 "Couldn’t finish writing extracted data. {e}"
             ))?;
-            drop(file);
-            created.observe(&path);
         }
         if reader.next()?.is_some() {
             return Err(archive_changed().into());
@@ -653,9 +646,7 @@ impl Stage {
         ).into())
     }
 
-    fn publish(
-        &mut self, destination: &Path, outputs: &[PathBuf], source: &Path, created: &Created,
-    ) -> Result<Vec<Effect>, String> {
+    fn publish(&mut self, destination: &Path, outputs: &[PathBuf]) -> Result<(), String> {
         let _pin = pin_directory(&self.path)?;
         let mut batch = Vec::with_capacity(outputs.len());
         for output in outputs {
@@ -665,13 +656,6 @@ impl Stage {
                 destination.join(name),
             )?);
         }
-        // Freeze every output while still in the private staging area. The
-        // same handles publish the items, and rollback discards these effects.
-        let effects = batch.iter().zip(outputs).map(|(item, output)| {
-            let mut effect = Effect::success(Some(source.to_owned()), Some(output.clone()));
-            effect.set_snapshot(undo::snapshot(&item.staged, &item.file, Some(created)), true);
-            effect
-        }).collect();
         for (index, current) in batch.iter().enumerate() {
             if let Err(mut error) = current.rename_to(&current.target) {
                 for prior in batch[..index].iter().rev() {
@@ -688,7 +672,7 @@ impl Stage {
             }
         }
         self.committed = true;
-        Ok(effects)
+        Ok(())
     }
 }
 

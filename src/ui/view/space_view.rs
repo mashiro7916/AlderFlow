@@ -374,7 +374,6 @@ impl Browser {
             .bg(rgb(CHROME));
         if let Some(control) = &s.task {
             let comparing = control.is_comparing();
-            let can_interrupt = control.can_interrupt();
             let paused = control.paused();
             let stopping = control.cancelled.load(Ordering::Relaxed);
             let (stage, n, b, path, index_step) =
@@ -449,8 +448,8 @@ impl Browser {
                 .child(detail)
                 .child(
                     chip("pause-space", if paused { crate::tr!("繼續", "再開", "Resume") } else { crate::tr!("暫停", "一時停止", "Pause") }, paused)
-                        .when(!can_interrupt, |d| d.opacity(0.4))
-                        .when(can_interrupt, |d| {
+                        .when(stopping, |d| d.opacity(0.4))
+                        .when(!stopping, |d| {
                             d.on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(c) = &this.space.task {
                                     c.toggle_pause();
@@ -469,8 +468,8 @@ impl Browser {
                         },
                         false,
                     )
-                    .when(!can_interrupt, |d| d.opacity(0.4))
-                    .when(can_interrupt, |d| {
+                    .when(stopping, |d| d.opacity(0.4))
+                    .when(!stopping, |d| {
                         d.on_click(cx.listener(|this, _, _, cx| {
                             this.space.compare_queued = false;
                             if let Some(c) = &this.space.task {
@@ -491,25 +490,7 @@ impl Browser {
             } else {
                 s.status.clone()
             };
-            let stale = s.data.stale.len();
-            let detail = if stale == 0 {
-                notice.clone()
-            } else {
-                let examples = s.data.stale.iter().take(5)
-                    .map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
-                crate::tf!(
-                    "{notice}\n{stale} 個位置離線或無法讀取。保留上次資料，排除容量比較與清理。\n{examples}",
-                    "{notice}\n{stale} か所を読み取れません。前回の情報を保持し、容量比較と整理から除外します。\n{examples}",
-                    "{notice}\n{stale} offline or unreadable locations. Last known data is excluded from comparisons and cleanup.\n{examples}"
-                )
-            };
             row = row
-                .when(stale > 0, |d| {
-                    d.child(div().id("space-stale").text_size(px(12.)).text_color(rgb(GOLD))
-                        .tooltip(tip(detail.clone())).child(crate::tf!(
-                            "{stale} 處未更新", "{stale} か所未更新", "{stale} locations out of date"
-                        )))
-                })
                 .child(icon(
                     if s.warn { "\u{e7ba}" } else { "\u{e930}" },
                     if s.warn { RED } else { TEAL },
@@ -523,7 +504,7 @@ impl Browser {
                         .text_size(px(12.))
                         .truncate()
                         .text_color(rgb(if s.warn { RED } else { MUTED }))
-                        .tooltip(tip(detail))
+                        .tooltip(tip(notice.clone()))
                         .child(notice),
                 )
                 .when(self.failed && !self.failed_paths.is_empty(), |r| {

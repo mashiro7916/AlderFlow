@@ -519,12 +519,10 @@ impl Browser {
         let ratio = (t.bytes as f64 / total.max(1) as f64).clamp(0., 1.);
         let planned = s.plan.contains(&id);
         let active = s.browse_selected == Some(id);
-        let allowed = !s.data.is_stale(id) && s.cfg.can_plan(r);
+        let allowed = s.cfg.can_plan(r);
         let toggle = allowed && !s.running() && !s.scan_queued;
         let kind = crate::space::category(&r.path);
-        let info = if s.data.is_stale(id) {
-            crate::space::stale_label().to_owned()
-        } else if r.dir {
+        let info = if r.dir {
             crate::tf!("{} 個檔案 · {} 個子資料夾", "{} ファイル · {} サブフォルダー", "{} files · {} subfolders", t.files, t.dirs)
         } else if r.online {
             crate::tr!("僅限線上", "オンラインのみ", "Online only").into()
@@ -808,7 +806,7 @@ impl Browser {
         };
         let r = &s.data.rows[id];
         let planned = s.plan.contains(&id);
-        let toggle = !s.data.is_stale(id) && s.cfg.can_plan(r) && !s.running() && !s.scan_queued;
+        let toggle = s.cfg.can_plan(r) && !s.running() && !s.scan_queued;
         let path = r.path.display().to_string();
         let size = format_bytes(s.data.totals[id].bytes);
         let location = if r.dir {
@@ -853,11 +851,11 @@ impl Browser {
                 } else {
                     crate::tr!("加入暫存籃", "バスケットに追加", "Add to basket")
                 },
-                !r.online && !s.data.is_stale(id),
+                !r.online,
             )
-            .when(!r.online && !s.data.is_stale(id), |d| {
+            .when(!r.online, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(row) = this.space.data.rows.get(id).filter(|row| !row.online && !this.space.data.is_stale(id)) {
+                    if let Some(row) = this.space.data.rows.get(id).filter(|row| !row.online) {
                         this.collect_paths(vec![row.path.clone()], cx);
                         this.space.info(this.status.clone());
                         cx.notify();

@@ -2,24 +2,6 @@ use super::*;
 
 impl Browser {
     pub(in crate::ui) fn prompt(&mut self, dialog: Modal, w: &mut Window, cx: &mut Cx) {
-        self.prompt_guarded(dialog, None, w, cx);
-    }
-
-    pub(in crate::ui) fn prompt_guarded(
-        &mut self,
-        dialog: Modal,
-        retry: Option<Arc<shell::identity::Guards>>,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) {
-        use shell::identity::Guards;
-        self.keyboard_nav = Default::default();
-        self.jobs.confirming = retry.or_else(|| match &dialog {
-            Modal::Recycle(paths) => Some(Guards::capture(paths, None, true)),
-            Modal::Rename(path) => Some(Guards::capture([path], path.parent(), false)),
-            Modal::Create(dir) => Some(Guards::capture([], Some(dir), false)),
-            _ => None,
-        });
         self.more_open = false;
         self.jobs_open = false;
         self.problem.clear();
@@ -28,7 +10,7 @@ impl Browser {
         let value = match &dialog {
             Modal::Address(p) => Some(self.panels[*p].tab().path.to_string_lossy().into_owned()),
             Modal::Rename(path) => Some(title(path)),
-            Modal::Create(_) => Some(crate::tr!("新增資料夾", "新しいフォルダー", "New folder").to_owned()),
+            Modal::Create(_) => Some("新增資料夾".to_owned()),
             _ => None,
         };
         if let Modal::Preview(e) = &dialog {
@@ -47,8 +29,6 @@ impl Browser {
         cx.notify();
     }
     pub(in crate::ui) fn dismiss(&mut self, w: &mut Window, cx: &mut Cx) {
-        self.keyboard_nav = Default::default();
-        self.jobs.confirming = None;
         if self.menu_busy && matches!(self.dialog, Some(Modal::Settings)) {
             return;
         }
@@ -72,6 +52,9 @@ impl Browser {
         self.menu = None;
         self.focus.focus(w, cx);
         cx.notify();
+    }
+    fn enqueue(&mut self, job: Job) {
+        self.start_job(Work::Shell(job))
     }
     pub(in crate::ui) fn submit(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(dialog) = self.dialog.clone() else {
@@ -141,11 +124,11 @@ impl Browser {
             }
             Modal::Rename(path) => {
                 if path.file_name().is_some_and(|n| n != v.as_str()) {
-                    self.queue_confirmed(Job::Rename(path, v))
+                    self.enqueue(Job::Rename(path, v))
                 }
             }
-            Modal::Create(path) => self.queue_confirmed(Job::NewFolder(path, v)),
-            Modal::Recycle(paths) => self.queue_confirmed(Job::Recycle(paths)),
+            Modal::Create(path) => self.enqueue(Job::NewFolder(path, v)),
+            Modal::Recycle(paths) => self.enqueue(Job::Recycle(paths)),
             Modal::Preview(e) => {
                 if e.dir {
                     self.navigate(self.active, e.path, cx)

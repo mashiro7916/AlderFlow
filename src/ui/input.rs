@@ -92,13 +92,6 @@ fn single_line(text: &str) -> String {
 }
 
 impl Input {
-    // Only the shared modal editor joins the dialog's tab order. Pane filters
-    // retain their own Tab-to-switch-pane and IME behavior.
-    pub(super) fn dialog_field(mut self) -> Self {
-        self.focus_handle = self.focus_handle.tab_stop(true);
-        self
-    }
-
     pub fn new(value: String, placeholder: String, cx: &mut Context<Self>) -> Self {
         let content: SharedString = single_line(&value).into();
         let end = content.len();

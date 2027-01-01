@@ -79,11 +79,7 @@ fn status(code: WIN32_ERROR, path: &str) -> Result<()> {
         return Ok(());
     }
     let error = std::io::Error::from_raw_os_error(code.0 as i32);
-    Err(crate::tf!(
-        r"無法存取 HKCU\{path}（{error}）",
-        r"HKCU\{path} にアクセスできません（{error}）。",
-        r"Cannot access HKCU\{path}. {error}"
-    ))
+    Err(format!(r"無法存取 HKCU\{path}（{error}）"))
 }
 
 // Update only the uninstall entry belonging to this installed core.
@@ -284,35 +280,22 @@ fn owns_settings() -> Result<bool> {
 fn owner_conflict() -> Result<String> {
     let owner = Key::get(state(), "Owner")?.and_then(|v| v.text());
     Ok(match owner.filter(|s| !s.trim().is_empty()) {
-        Some(path) => crate::tf!(
-            "Windows 整合仍由其他位置管理。\n{path}\n\n請在該版本的「Windows 整合」按「還原整合前的設定」。",
-            "別の場所にある AlderFlow が Windows 連携を管理しています。\n{path}\n\nそちらの「Windows 連携」で設定を元に戻してください。",
-            "Windows integration is managed by another copy of AlderFlow.\n{path}\n\nOpen Windows integration in that copy and restore the previous settings."
+        Some(path) => format!(
+            "Windows 整合仍由其他位置管理。\n{path}\n\n請在該版本的「Windows 整合」按「還原整合前的設定」。"
         ),
         None => crate::tr!("舊版的 Windows 整合紀錄沒有程式位置，無法確認還原備份的歸屬。已保留原有設定。", "以前の Windows 連携にパスがなく、復元先を確認できません。元の設定を保持しました。", "An older Windows integration record has no application path. The existing settings were kept because backup ownership could not be determined.").into(),
     })
 }
 
-// Both setup and removal must be running the registered installed copy.
-// Verify under the integration mutex before staging any registry writes.
-fn require_registered_launcher() -> Result<()> {
+// Only the registered installer may migrate an unowned pre-split profile.
+// Ownership is checked under the integration mutex, before staging any writes.
+fn require_setup_launcher() -> Result<()> {
     let launcher = Key::get(r"Software\AlderFlow\Install", "Launcher")?
         .and_then(|v| v.text())
         .ok_or(crate::tr!("找不到本次安裝登記的 AlderFlow 啟動器。", "登録された AlderFlow ランチャーが見つかりません。", "The registered AlderFlow launcher could not be found."))?;
     if !matches_entry(&owner_path(&launcher))? {
-        return Err(crate::tf!(
-            "安裝登記的位置與目前啟動器不符。\n登記位置：{launcher}\n目前位置：{}",
-            "ランチャーの場所が登録先と一致しません。\n登録先：{launcher}\n現在の場所：{}",
-            "The launcher location does not match the installation record.\nRegistered location: {launcher}\nCurrent location: {}",
-            entry_path()?.display()
-        ));
+        return Err(format!("安裝登記的位置與目前啟動器不符。\n登記位置：{launcher}\n目前位置：{}", entry_path()?.display()));
     }
-    Ok(())
-}
-
-// Only setup may migrate an unowned pre-split profile.
-fn require_setup_launcher() -> Result<()> {
-    require_registered_launcher()?;
     if let Some(owner) = Key::get(state(), "Owner")? {
         let raw = owner.text().ok_or(crate::tr!("舊版整合的程式位置格式無效，已保留原有設定。", "以前の連携パスが無効です。元の設定を保持しました。", "The previous integration path is invalid. Existing settings were kept."))?;
         if !raw.trim().is_empty() {
@@ -460,10 +443,8 @@ impl Edits {
                 && current.as_ref().is_some_and(|v| !legacy_command(path, v))
             {
                 if wanted.is_some() {
-                    return Err(crate::tf!(
-                        "另一個程式正在使用 AlderFlow 的整合命令，已保留原有設定。\nHKCU\\{path} {name}",
-                        "別のアプリが AlderFlow の連携コマンドを使用中です。元の設定を保持しました。\nHKCU\\{path} {name}",
-                        "Another app is using the AlderFlow integration command. Existing settings were kept.\nHKCU\\{path} {name}"
+                    return Err(format!(
+                        "另一個程式正在使用 AlderFlow 的整合命令，已保留原有設定。\nHKCU\\{path} {name}"
                     ));
                 }
                 return Ok(());
@@ -480,10 +461,8 @@ impl Edits {
                 // ownership without reverting their change. An unrelated Apply
                 // must not silently reclaim it either.
                 if wanted.is_some() {
-                    return Err(crate::tf!(
-                        r"HKCU\{path} 已由其他程式變更，請先關閉並套用對應的整合選項",
-                        r"別のアプリが HKCU\{path} を変更しました。該当する連携オプションをオフにして設定を適用してください。",
-                        r"Another app changed HKCU\{path}. Turn off the corresponding integration option and apply the change first."
+                    return Err(format!(
+                        r"HKCU\{path} 已由其他程式變更，請先關閉並套用對應的整合選項"
                     ));
                 }
                 return Ok(());
@@ -538,11 +517,7 @@ impl Edits {
                 (&action, "DelegateExecute"),
             ] {
                 if Key::get(key, name)?.is_some() {
-                    return Err(crate::tf!(
-                        r"HKCU\{key} 已有其他處理程式，已取消變更",
-                        r"HKCU\{key} には別のハンドラーが登録されているため、変更を中止しました。",
-                        r"Another handler is already registered at HKCU\{key}. Changes cancelled."
-                    ));
+                    return Err(format!(r"HKCU\{key} 已有其他處理程式，已取消變更"));
                 }
             }
         }
@@ -587,7 +562,7 @@ impl Edits {
             self.verb(
                 class,
                 "AlderFlow.Open",
-                crate::tr!("使用 AlderFlow 開啟", "AlderFlow で開く", "Open with AlderFlow"),
+                "使用 AlderFlow 開啟",
                 (default || context).then_some(cmd.as_str()),
                 default,
                 None,
@@ -597,7 +572,7 @@ impl Edits {
         self.verb(
             r"Directory\Background",
             "AlderFlow.Open",
-            crate::tr!("使用 AlderFlow 開啟此資料夾", "このフォルダーを AlderFlow で開く", "Open this folder with AlderFlow"),
+            "使用 AlderFlow 開啟此資料夾",
             context.then_some(cmd.as_str()),
             false,
             None,
@@ -609,7 +584,7 @@ impl Edits {
         self.verb(
             "*",
             "AlderFlow.Locate",
-            crate::tr!("在 AlderFlow 中顯示檔案位置", "AlderFlow でファイルの場所を開く", "Show file location in AlderFlow"),
+            "在 AlderFlow 中顯示檔案位置",
             context.then_some(cmd.as_str()),
             false,
             Some(r#"NOT System.FileExtension:=".lnk""#),
@@ -618,7 +593,7 @@ impl Edits {
         self.verb(
             r"SystemFileAssociations\.lnk",
             "AlderFlow.Locate",
-            crate::tr!("在 AlderFlow 中顯示目標位置", "AlderFlow でリンク先を開く", "Show shortcut target in AlderFlow"),
+            "在 AlderFlow 中顯示目標位置",
             context.then_some(cmd.as_str()),
             false,
             None,
@@ -717,7 +692,7 @@ impl Edits {
                 return Err(crate::tf!("{reason}，已回復本次變更。", "{reason} 今回の変更を元に戻しました。", "{reason} Changes rolled back."));
             }
             return Err(crate::tf!("{reason}，部分項目未能回復，已保留復原資料。{}", "{reason} 一部の変更を元に戻せないため、復元データを保持しました。{}", "{reason} Some changes could not be reversed. Recovery data was kept. {}",
-                errors.join(crate::tr!("、", "、", ", "))
+                errors.join("、")
             ));
         }
         Ok(self.shell_changed)
@@ -762,9 +737,6 @@ fn update(mut next: Option<&Options>, source: Source) -> Result<()> {
         return Err(crate::tr!("其他視窗正在調整 Windows 整合設定，請稍後再試。", "別のウィンドウで Windows 連携を変更中です。後でもう一度お試しください。", "Another window is updating Windows integration. Try again later.").into());
     }
     let lock = Guard(handle);
-    if matches!(source, Source::Uninstall) {
-        require_registered_launcher()?;
-    }
     let owned = owns_settings()?;
     let from_setup = matches!(source, Source::Setup);
     let independent = from_setup && next == Some(&Options::default());
@@ -815,12 +787,5 @@ pub fn restore() -> Result<()> {
 }
 
 pub fn restore_installed() -> Result<()> {
-    if !crate::storage::installed() || crate::storage::portable() {
-        return Err(crate::tr!(
-            "只有安裝版能在解除安裝時還原 Windows 整合。",
-            "アンインストール時に Windows 連携を元に戻せるのはインストール版のみです。",
-            "Only the installed edition can restore Windows integration during uninstall."
-        ).into());
-    }
     update(None, Source::Uninstall)
 }

@@ -5,10 +5,8 @@ impl Browser {
         let pane = &self.panels[p];
         let count = pane.tabs.len();
         let current = self.active == p;
-        let destination = !self.single && !current && !self.tab().selected.is_empty()
-            && self.can(Cmd::ToOther);
-        // Keep the active side and transfer target visible even with many tabs.
-        let side = if self.single { 0. } else if destination && width >= 400. { 104. } else { 52. };
+        // Reserve the side switch, tab scrollers and new-tab button before sizing labels.
+        let side = if self.single { 0. } else { 48. };
         let space = width - side - BUTTON_EDGE - 20.;
         let all_fit = count as f32 * 112. <= space;
         let slots = if all_fit {
@@ -36,18 +34,11 @@ impl Browser {
             .overflow_hidden();
         if !self.single {
             let label = if p == 0 { crate::tr!("左欄", "左", "Left") } else { crate::tr!("右欄", "右", "Right") };
-            let target = crate::tr!("目的地", "転送先", "Target");
-            let help = if destination {
-                format!("{target} · {label}\n{}", pane.tab().path.display())
-            } else {
-                crate::tf!("切換至{label}　Tab", "{label}ペインに切り替え　Tab", "Switch pane ({label})   Tab")
-            };
             bar = bar.child(
                 line()
                     .id(("pane-switch", p))
-                    .w(px(side - 4.))
-                    .gap_1()
-                    .h(px(30.))
+                    .w(px(44.))
+                    .h(px(26.))
                     .mb_1()
                     .flex_shrink_0()
                     .justify_center()
@@ -55,14 +46,10 @@ impl Browser {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(12.))
                     .cursor_pointer()
-                    .text_color(rgb(if current { PAPER } else if destination { TEAL } else { MUTED }))
+                    .text_color(rgb(if current { PAPER } else { MUTED }))
                     .when(current, |d| d.bg(rgb(TEAL)))
-                    .when(destination, |d| {
-                        d.bg(rgb(MINT)).border_1().border_color(rgb(ACTIVE_LINE))
-                            .when(width >= 400., |d| d.child(target))
-                    })
                     .when(!current, |d| d.hover(|d| d.bg(rgb(PAPER))))
-                    .tooltip(tip(help))
+                    .tooltip(tip(crate::tf!("切換至{label}　Tab", "{label}ペインに切り替え　Tab", "Switch pane ({label})   Tab")))
                     .child(label)
                     .on_click(cx.listener(move |this, _, w, cx| this.activate(p, w, cx))),
             );
@@ -115,7 +102,6 @@ impl Browser {
                 .when(active, |d| {
                     d.bg(rgb(PAPER)).font_weight(FontWeight::SEMIBOLD)
                 })
-                .when(active && current, |d| d.border_t_2().border_color(rgb(TEAL)))
                 .when(!active, |d| d.hover(|d| d.bg(rgb(SOFT))))
                 .child(icon(glyph, color, 14.))
                 .child(
@@ -423,8 +409,6 @@ impl Browser {
                     Some(err.clone()),
                     Some(Cmd::Reload),
                 )
-            } else if t.entries.filter_pending() {
-                ("\u{e721}", crate::tr!("篩選中…", "絞り込み中…", "Filtering…"), None, None)
             } else if t.entries.constrained() || !t.query.is_empty() {
                 (
                     "\u{e721}",
@@ -443,7 +427,23 @@ impl Browser {
             } else {
                 ("\u{e8b7}", crate::tr!("這個資料夾是空的", "このフォルダーは空です", "This folder is empty"), None, Some(Cmd::New))
             };
-            let mut state = empty_state(glyph, message, t.error.is_some());
+            let color = if t.error.is_some() { RED } else { MUTED };
+            let mut state = div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .items_center()
+                .px_4()
+                .gap_2()
+                .child(icon(glyph, color, 28.))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(15.))
+                        .text_color(rgb(if t.error.is_some() { RED } else { SECONDARY }))
+                        .child(message),
+                );
             if let Some(note) = note {
                 state = state.child(
                     div()
@@ -538,8 +538,6 @@ impl Browser {
             crate::tr!("讀取中…", "読み込み中…", "Loading…").into()
         } else if t.error.is_some() {
             crate::tr!("無法讀取", "読み込み失敗", "Can’t read").into()
-        } else if t.entries.filter_pending() {
-            crate::tr!("篩選中…", "絞り込み中…", "Filtering…").into()
         } else if selected == 0 {
             item_count(total)
         } else if amount == 0 {
@@ -553,9 +551,9 @@ impl Browser {
             .flex_shrink_0()
             .px_3()
             .gap_2()
-            .bg(rgb(if !self.single && self.active == p { MINT } else { SUBTLE }))
+            .bg(rgb(SUBTLE))
             .border_t_1()
-            .border_color(rgb(if !self.single && self.active == p { ACTIVE_LINE } else { BORDER }))
+            .border_color(rgb(BORDER))
             .child(
                 div()
                     .id(("pane-stats", p))

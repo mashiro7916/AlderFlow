@@ -249,7 +249,6 @@ impl Browser {
                     self.pins.push(path);
                     self.info(crate::tr!("已加入收藏", "お気に入りに追加しました", "Added to Favorites"))
                 }
-                if let Err(e) = self.publish_profile(cx) { self.error(e); }
             }
             Swap => {
                 self.panels.swap(0, 1);
@@ -263,8 +262,15 @@ impl Browser {
             }
             Hidden => {
                 self.hidden = !self.hidden;
-                self.reload_visibility(cx);
-                if let Err(e) = self.publish_profile(cx) { self.error(e); }
+                for pane in &mut self.panels {
+                    for t in &mut pane.tabs {
+                        t.cancel.store(true, Ordering::Relaxed);
+                        t.invalidate_rows();
+                        t.busy = false;
+                    }
+                }
+                self.load(0, cx);
+                self.load(1, cx);
             }
             Open | NewFromSelection => {
                 let i = *self.tab().selected.first().unwrap();

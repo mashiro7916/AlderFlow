@@ -490,7 +490,7 @@ impl Browser {
         let selected = s.plan.contains(&i);
         let tree = s.page == Page::Tree;
         let protected = s.cfg.protected(&r.path);
-        let allowed = !s.data.is_stale(i) && s.cfg.can_plan(r);
+        let allowed = s.cfg.can_plan(r);
         let location = r.path.display().to_string();
         let tooltip = crate::tf!("{}\n大小 {}　占用 {}　{}", "{}\nサイズ {}　使用量 {}　{}", "{}\nSize {}　{} on disk　{}",
             location,
@@ -503,9 +503,7 @@ impl Browser {
             .unwrap_or(s.data.grand);
         let ratio = total.bytes as f64 / parent.bytes.max(1) as f64;
         let share = total.bytes as f64 / s.data.grand.bytes.max(1) as f64;
-        let secondary = if s.data.is_stale(i) {
-            space::stale_label().to_owned()
-        } else if r.online {
+        let secondary = if r.online {
             crate::tr!("僅限線上　·　不會自動下載", "オンラインのみ　·　自動ダウンロードなし", "Online only　·　No automatic download").to_owned()
         } else if r.dir {
             crate::tf!("{} 個檔案　{} 個子資料夾　{}", "{} ファイル　{} サブフォルダー　{}", "{} files　{} subfolders　{}",
@@ -700,11 +698,6 @@ impl Browser {
                     let Some(r) = this.space.data.rows.get(i) else {
                         return;
                     };
-                    if this.space.data.is_stale(i) {
-                        this.space.error(space::stale_label());
-                        cx.notify();
-                        return;
-                    }
                     if r.online {
                         this.space.error(crate::tr!("已略過僅限線上的檔案。", "オンラインのみのファイルをスキップしました。", "Skipped online-only files."));
                         cx.notify();

@@ -1,9 +1,7 @@
 //! Copy selected flat-view files under a fresh, independently undoable tree.
-use super::{FileProgress, Job, events, execute_with_tree, item};
-use crate::history::{Effect, Kind, undo::Created};
+use super::{FileProgress, Job, execute_with_tree, item};
+use crate::history::Effect;
 use std::{
-    cell::RefCell,
-    rc::Rc,
     collections::HashMap,
     ffi::OsStr,
     fs,
@@ -35,7 +33,6 @@ pub(super) struct Targets {
     root: PathBuf,
     output: PathBuf,
     folders: HashMap<PathBuf, IShellItem>,
-    created: Rc<RefCell<Created>>,
 }
 
 impl Targets {
@@ -68,7 +65,7 @@ impl Targets {
                 return Err(invalid());
             }
             match fs::create_dir(&to) {
-                Ok(()) => self.created.borrow_mut().observe(&to),
+                Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                     let meta = fs::symlink_metadata(&to).map_err(|e| format!("{} — {e}", to.display()))?;
                     if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
@@ -98,25 +95,13 @@ pub(crate) fn copy(
             return (Err(reason), vec![failed]);
         }
     };
-    let created = Rc::new(RefCell::new(Created::default()));
-    created.borrow_mut().observe(&output);
-    let entries = events::plan_flat(&paths, &root, &output);
-    let tree = Targets {
-        root: root.clone(), output: output.clone(), folders: HashMap::new(),
-        created: created.clone(),
-    };
+    let tree = Targets { root: root.clone(), output: output.clone(), folders: HashMap::new() };
     // One Shell operation keeps pause/cancel and progress shared across all subfolders.
-    let mut outcome = execute_with_tree(
-        Job::Copy(paths, output.clone()), &entries, Some(progress.clone()), Some(tree)
+    let outcome = execute_with_tree(
+        Job::Copy(paths, output.clone()), &[], Some(progress.clone()), Some(tree)
     );
     progress.finish();
-    let mut proof = created.borrow_mut();
-    for item in events::finish(entries, &mut outcome) {
-        proof.include_copy(&item);
-    }
-    let mut effect = Effect::success(None, Some(output.clone()));
-    effect.capture(Kind::Copy, Some(&proof));
-    let mut effects = vec![effect];
+    let mut effects = vec![Effect::success(None, Some(output.clone()))];
     let result = match outcome {
         Ok(message) => Ok(format!("{message}  ·  {}", output.display())),
         Err(reason) => {

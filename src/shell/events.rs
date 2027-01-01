@@ -1,7 +1,7 @@
 //! Per-request Shell observations. One sink is bound to each queued top-level
 //! item, so walking a folder cannot turn its children into extra history rows.
 use super::{Job, same_path, shell_error};
-use crate::history::{Effect, Kind as HistoryKind, undo::Created};
+use crate::history::Effect;
 use std::{
     ffi::OsString,
     fs,
@@ -47,8 +47,6 @@ struct Observed {
     flags: u32,
     actual: Option<PathBuf>,
     completed: bool,
-    effect: Option<Effect>,
-    created: Created,
     failure: Option<String>,
     unsafe_reason: Option<&'static str>,
 }
@@ -85,13 +83,6 @@ pub(super) fn plan(job: &Job) -> Vec<Arc<Entry>> {
             vec![Entry::new(Kind::NewFolder, None, Some(parent.join(name)))]
         }
     }
-}
-
-pub(super) fn plan_flat(paths: &[PathBuf], root: &Path, output: &Path) -> Vec<Arc<Entry>> {
-    paths.iter().map(|source| {
-        let target = source.strip_prefix(root).ok().map(|rel| output.join(rel));
-        Entry::new(Kind::Copy, Some(source.clone()), target)
-    }).collect()
 }
 
 fn definitely_free(path: &Path) -> bool {
@@ -156,11 +147,7 @@ impl Entry {
         })
     }
 
-    pub(super) fn source(&self) -> Option<&Path> {
-        self.source.as_deref()
-    }
-
-    pub(super) fn belongs(&self, kind: Kind, source: Option<&IShellItem>) -> bool {
+    fn belongs(&self, kind: Kind, source: Option<&IShellItem>) -> bool {
         if self.kind != kind {
             return false;
         }
@@ -204,21 +191,11 @@ impl Entry {
         let skipped =
             hr == COPYENGINE_S_USER_IGNORED || hr == COPYENGINE_S_ALREADY_DONE || hr.0 == 1;
         if !self.belongs(kind, source) {
-            let mut state = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            if hr.is_err() || skipped || hr == COPYENGINE_S_MERGE
-                || flags & TSF_OVERWRITE_EXIST.0 as u32 != 0
-            {
-                state.unsafe_reason = Some(crate::tr!(
-                    "子項目可能只完成部分操作或已合併。",
-                    "子項目が一部しか処理されていないか、統合されています。",
-                    "Some child items may have been skipped, overwritten, or merged."
-                ));
-            } else if self.kind == Kind::Copy && self.directory
-                && matches!(kind, Kind::Copy | Kind::NewFolder)
-                && (hr.0 == 0 || hr == COPYENGINE_S_KEEP_BOTH)
-                && let Some(path) = created.and_then(|item| actual_path(item, false))
-            {
-                state.created.observe(&path);
+            if hr.is_err() || skipped || hr == COPYENGINE_S_MERGE {
+                self.seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .unsafe_reason = Some("子項目可能只完成部分操作或已合併");
             }
             return;
         }
@@ -227,51 +204,24 @@ impl Entry {
         state.flags |= flags;
         if hr.is_err() || skipped {
             state.failure = Some(if skipped {
-                crate::tr!("Windows 已略過此項目", "Windows がこの項目をスキップしました。", "Windows skipped this item.").into()
+                "Windows 已略過此項目".into()
             } else {
                 shell_error(Error::from_hresult(hr))
             });
             return;
         }
-        if state.completed {
-            if state.actual != actual {
-                state.unsafe_reason = Some(crate::tr!("Windows 回報多個不同的目的地", "Windows から異なる複数の保存先が報告されました。", "Windows reported multiple destinations."));
-            }
-            // A duplicate notification must not replace the original stamp.
-            return;
+        if state.completed && state.actual != actual {
+            state.unsafe_reason = Some("Windows 回報多個不同的目的地");
         }
         state.completed = true;
         state.actual = actual;
         if hr == COPYENGINE_S_MERGE || state.flags & TSF_OVERWRITE_EXIST.0 as u32 != 0 {
-            state.unsafe_reason = Some(crate::tr!("目的地可能覆寫或合併既有項目", "保存先の既存項目が上書きまたは統合された可能性があります。", "An existing item at the destination may have been overwritten or merged."));
+            state.unsafe_reason = Some("目的地可能覆寫或合併既有項目");
         } else if hr.0 != 0 && hr != COPYENGINE_S_KEEP_BOTH {
-            state.unsafe_reason = Some(crate::tr!("Windows 回報的完成狀態無法安全復原", "Windows の完了報告からは安全に元に戻せません。", "The status reported by Windows does not allow a safe undo."));
+            state.unsafe_reason = Some("Windows 回報的完成狀態無法安全復原");
         } else if hr == COPYENGINE_S_KEEP_BOTH {
             state.flags |= TSF_RENAME_EXIST.0 as u32;
         }
-        // Freeze this item before the Shell advances to the next one. Any
-        // later merge/interruption may revoke the stamp, never refresh it.
-        let mut effect = Effect::success(self.source.clone(), state.actual.clone());
-        if self.block_reason(&state, false).is_none() {
-            let kind = match self.kind {
-                Kind::Copy => HistoryKind::Copy,
-                Kind::Move => HistoryKind::Move,
-                Kind::Recycle => HistoryKind::Recycle,
-                Kind::Rename => HistoryKind::Rename,
-                Kind::NewFolder => HistoryKind::Folder,
-            };
-            let proof = if self.kind == Kind::Copy {
-                if let Some(path) = &effect.target {
-                    state.created.observe(path);
-                }
-                Some(&state.created)
-            } else {
-                None
-            };
-            effect.capture(kind, proof);
-        }
-        state.created = Created::default();
-        state.effect = Some(effect);
     }
 
     fn block_reason(&self, state: &Observed, interrupted: bool) -> Option<&'static str> {
@@ -280,16 +230,16 @@ impl Entry {
         }
         if state.failure.is_some() || (interrupted && self.directory && self.kind != Kind::Recycle)
         {
-            return Some(crate::tr!("操作中斷，無法確認資料夾內所有項目的完成狀態", "操作が中断されたため、フォルダー内の全項目の完了を確認できません。", "The operation was interrupted. Completion could not be confirmed for every item in the folder."));
+            return Some("操作中斷，無法確認資料夾內所有項目的完成狀態");
         }
         if self.kind == Kind::Recycle {
             return state
                 .actual
                 .is_none()
-                .then_some(crate::tr!("Windows 未提供回收筒內的實際檔案路徑", "Windows からごみ箱内のファイルの実際のパスが提供されませんでした。", "Windows did not provide the actual file path in the Recycle Bin."));
+                .then_some("Windows 未提供回收筒內的實際檔案路徑");
         }
         let (Some(actual), Some(expected)) = (&state.actual, &self.expected) else {
-            return Some(crate::tr!("Windows 未提供可辨識的目的地", "Windows から識別可能な保存先が提供されませんでした。", "Windows did not provide a recognizable destination."));
+            return Some("Windows 未提供可辨識的目的地");
         };
         let parents_match = actual
             .parent()
@@ -302,17 +252,17 @@ impl Entry {
                 .as_ref()
                 .is_some_and(|src| same_path(src, actual))
         {
-            return Some(crate::tr!("無法安全辨識來源與目的地", "コピー元とコピー先を安全に識別できません。", "The source and destination could not be identified safely."));
+            return Some("無法安全辨識來源與目的地");
         }
         if same_path(expected, actual) && !self.initially_free {
-            return Some(crate::tr!("目的地原已存在或無法確認，可能覆寫或合併", "保存先が既に存在していたか、確認できません。上書きまたは統合された可能性があります。", "The destination already existed or could not be verified. An overwrite or merge may have occurred."));
+            return Some("目的地原已存在或無法確認，可能覆寫或合併");
         }
         if state
             .before
             .as_ref()
             .is_some_and(|before| same_path(before, actual))
         {
-            return (!state.free_before).then_some(crate::tr!("操作前目的地已存在或無法確認", "操作前に保存先が既に存在していたか、確認できません。", "The destination existed before the operation or could not be verified."));
+            return (!state.free_before).then_some("操作前目的地已存在或無法確認");
         }
         // Shell may only reveal a collision-free duplicate name in PostCopyItem.
         let duplicate = self.kind == Kind::Copy
@@ -325,7 +275,7 @@ impl Entry {
         {
             return None;
         }
-        Some(crate::tr!("無法確認目的地在操作前為空", "操作前に保存先が空だったことを確認できません。", "Could not confirm that the destination was empty before the operation."))
+        Some("無法確認目的地在操作前為空")
     }
 }
 
@@ -335,23 +285,17 @@ pub(super) fn finish(entries: Vec<Arc<Entry>>, result: &mut Result<String, Strin
     let effects: Vec<Effect> = entries
         .into_iter()
         .map(|entry| {
-            let mut state = entry.seen.lock().unwrap_or_else(|e| e.into_inner());
+            let state = entry.seen.lock().unwrap_or_else(|e| e.into_inner());
             if !state.completed {
                 let reason = state
                     .failure
                     .clone()
                     .or_else(|| result.as_ref().err().cloned())
-                    .unwrap_or_else(|| crate::tr!("Windows 未回報此項目完成，無法確認結果", "Windows から完了報告がないため、結果を確認できません。", "Windows did not report completion for this item. The result is unknown.").into());
+                    .unwrap_or_else(|| "Windows 未回報此項目完成，無法確認結果".into());
                 first_error.get_or_insert_with(|| reason.clone());
                 return Effect::failed(entry.source.clone(), entry.expected.clone(), reason);
             }
-            let effect = state.effect.take().unwrap_or_else(|| {
-                Effect::success(entry.source.clone(), state.actual.clone()).block(crate::tr!(
-                    "未記錄完成時的檔案身分。",
-                    "完了時のファイル識別情報がありません。",
-                    "No file identity was recorded at completion."
-                ).into())
-            });
+            let effect = Effect::success(entry.source.clone(), state.actual.clone());
             if let Some(reason) = entry.block_reason(&state, interrupted) {
                 effect.block(reason.into())
             } else {

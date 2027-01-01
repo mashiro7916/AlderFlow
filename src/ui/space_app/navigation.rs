@@ -358,11 +358,6 @@ impl Browser {
             self.space_page(Page::Tree, w, cx);
             return;
         }
-        if self.space.data.is_stale(i) {
-            self.space.error(space::stale_label());
-            cx.notify();
-            return;
-        }
         if r.online {
             self.space.error(crate::tr!(
                 "僅限線上的項目不會自動下載。",
@@ -389,11 +384,6 @@ impl Browser {
         let Some(r) = self.space.data.rows.get(i) else {
             return;
         };
-        if self.space.data.is_stale(i) {
-            self.space.error(space::stale_label());
-            cx.notify();
-            return;
-        }
         self.space_locate_path(r.path.clone(), r.dir, w, cx);
     }
 

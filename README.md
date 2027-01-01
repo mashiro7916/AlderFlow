@@ -1,133 +1,129 @@
 # AlderFlow
 
-**English** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
+**繁體中文** · [English](README.en.md) · [日本語](README.ja.md) · [Architecture (English)](docs/ARCHITECTURE.md)
 
-AlderFlow is a dual-pane file manager for Windows x64, built with Rust and GPUI. Open two folders side by side, collect files from different locations in a basket, then move them together, create a ZIP, or drag them into a browser to upload.
+AlderFlow 是用 Rust 和 GPUI 開發的 Windows x64 檔案管理員。可以並排瀏覽兩個資料夾，把散落在各處的檔案收進暫存籃，再一次搬移、打包或拖到瀏覽器上傳。
 
-[Install](#install) · [Everyday tasks](#everyday-tasks) · [Search and disk usage](#search-and-disk-usage) · [Settings and updates](#settings-and-updates) · [Shortcuts](#shortcuts) · [Build from source](#build-from-source)
+[下載與安裝](#下載與安裝) · [常用操作](#常用操作) · [搜尋與空間分析](#搜尋與空間分析) · [設定與更新](#設定與更新) · [快捷鍵](#快捷鍵) · [從原始碼建置](#從原始碼建置)
 
-## Install
+## 下載與安裝
 
-| Windows x64 | Best for | Getting started |
+| Windows x64 | 適合誰 | 如何啟動 |
 | --- | --- | --- |
-| [Download the installer](https://github.com/mashiro7916/AlderFlow/releases/latest/download/AlderFlow-Setup-x64.exe) | Shortcuts and Windows integration | Run `AlderFlow-Setup-x64.exe`. Choose a language, installation folder, shortcuts, and integration mode. Review your choices and select **Install**. |
-| [Download the portable ZIP](https://github.com/mashiro7916/AlderFlow/releases/latest/download/AlderFlow-Portable-x64.zip) | Trying AlderFlow or keeping settings beside the app | Extract the entire ZIP to a writable folder. Keep the `app` subfolder in place and run the top-level `AlderFlow.exe`. |
+| [下載穩定版安裝程式](https://github.com/mashiro7916/AlderFlow/releases/latest/download/AlderFlow-Setup-x64.exe) | 想安裝到電腦、建立捷徑或啟用 Windows 整合 | 執行 ，選擇位置、捷徑和整合模式，再按「安裝」。 |
+| [下載穩定版攜帶版](https://github.com/mashiro7916/AlderFlow/releases/latest/download/AlderFlow-Portable-x64.zip) | 想直接試用，或把設定和程式放在一起 | 完整解壓縮到可寫入的資料夾，保留 ，執行最外層的 。 |
 
-Setup preselects a language based on your Windows display language. Choose **English**, **繁體中文**, or **日本語** on the first screen. Setup defaults to English for other languages. A new profile uses the language you select. Upgrades keep your saved preference. You can change the app language under **Settings → Appearance → Display language**.
+穩定版 [v0.18.0](https://github.com/mashiro7916/AlderFlow/releases/tag/v0.18.0) 支援繁體中文、日文和英文。「常用」檔案排行從開發版 [v0.18.1-dev.10](https://github.com/mashiro7916/AlderFlow/releases/tag/v0.18.1-dev.10) 開始提供。要試用時，可在程式內[切換更新頻道](#設定與更新)，或到 [Releases](https://github.com/mashiro7916/AlderFlow/releases) 選擇標有 **Pre-release** 的安裝檔或攜帶版。
 
-- If Windows cannot load `VCRUNTIME140.dll`, install or repair the [Microsoft Visual C++ Redistributable for x64](https://aka.ms/vc14/vc_redist.x64.exe) and retry.
-- Both downloads above point to the latest stable release. Find development builds under [Releases](https://github.com/mashiro7916/AlderFlow/releases) or [switch channels in the app](#settings-and-updates). GitHub’s **Code → Download ZIP** contains source code.
+-  供程式內更新使用。GitHub 的 **Code → Download ZIP** 下載的是原始碼。
+- 若啟動時提示缺少 ，請安裝或修復 [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe)，再重試。
+- 開啟程式後可在 **設定 → 外觀 → 顯示語言** 切換語言。
 
-### Windows integration
+### Windows 整合
 
-Setup defaults to **Standalone**. You can change individual options later in **Settings → Windows**. Select **Apply** to save them. The portable version leaves Windows folder handling unchanged.
+首次安裝預設為「獨立使用」。日後可在 **設定 → Windows 整合** 調整並按「套用」。攜帶版保留 Windows 原有的開啟方式。
 
-| Mode | What changes |
+| 安裝選項 | 行為 |
 | --- | --- |
-| Standalone | Open AlderFlow manually. Windows continues to handle folders, drives, and `Win + E`. |
-| Enhanced | Adds a context menu command, opens AlderFlow with `Win + E`, and starts the tray app at sign-in. Double-clicking a folder still opens File Explorer. |
-| Full integration | Includes Enhanced, opens folders and drives in AlderFlow by default, and tries to take over new File Explorer windows. |
-| Custom | Choose individual features, including whether to select a file when opening its location. |
+| 獨立使用 | 手動開啟 AlderFlow，資料夾、磁碟機和  維持原來的行為。 |
+| 加強整合 | 加入「使用 AlderFlow 開啟」右鍵選單，啟用  和登入常駐。雙擊資料夾仍開啟檔案總管。 |
+| 完整整合 | 包含加強整合，雙擊資料夾或磁碟機也會開啟 AlderFlow，並嘗試接手新開的檔案總管視窗。 |
+| 自訂設定 | 逐項選擇整合功能，包括開啟檔案位置時是否選取該檔案。 |
 
-The top-level Windows 11 context menu requires administrator approval to trust the menu package’s certificate. The classic command appears under **Show more options**. Keep the tray app running for `Win + E` and Explorer handoff. When another app opens a file location, Explorer may briefly appear or reuse an existing window.
+Windows 11 第一層右鍵選單需要管理員核准，讓本機信任選單套件的專用憑證。傳統選單可在「顯示其他選項」中尋找。 和視窗轉交需要 AlderFlow 常駐。從 Chrome 開啟下載位置時，檔案總管可能短暫出現，若沿用既有視窗則可能無法轉交。
 
-## Everyday tasks
+## 常用操作
 
-### Organize two folders
+### 整理兩個資料夾
 
-1. Press `F9` for two panes. Open the source on one side and the destination on the other. Each pane has its own tabs.
-2. Drag a selection box or hold `Ctrl` and click individual items. Press `F8` to copy or `F6` to move the selection to the opposite pane. Use `Tab` to switch panes.
-3. Click a path segment to jump to a parent folder. To keep a subtree visible, right-click its root folder and choose **Folder tree → Pin to sidebar**. Turn on **Follow location** to track your current folder.
+1. 按  切換雙欄，分別開啟來源和目的資料夾。每欄可獨立使用分頁。
+2. 拖曳框選，或按住  逐一點選。按  複製到對側，或按  移到對側。按  切換作用欄。
+3. 點路徑列的任一層即可返回該資料夾。想持續瀏覽子目錄，可右鍵點資料夾，選 **資料夾樹 → 固定到側欄**，並視需要啟用「跟隨目前位置」。
 
-Press `Ctrl + D` to favorite the current folder. Image and video files can show thumbnails. Press `Space` to preview supported pictures, text, and code. If Windows blocks a move, right-click the file and choose **Check file locks** to identify the application and open its location in AlderFlow.
+按  可收藏目前資料夾。圖片與影片可顯示縮圖，選取支援的圖片、文字或程式碼後按空白鍵可預覽。遇到檔案無法移動時，右鍵選 **查詢檔案占用**，可查看占用程式並在 AlderFlow 開啟程式位置。
 
-### Collect files from several locations
+### 從多個位置收集檔案
 
-Suppose you need a quote from Downloads, photos from the desktop, and drawings from a project folder. Select the files at each location and press `Ctrl + B` or drag them onto **Basket** in the sidebar. Press `Ctrl + Shift + B` to open it.
+例如要把「下載」的報價單、桌面的照片和專案圖面一起交付，可以在每個位置選取檔案並按 ，或直接拖到側欄的「暫存籃」。按  開啟暫存籃。
 
-- **Drag into another app.** Drag a file name for one item. For a batch, use **Drag checked** or **Drag all** and drop the files on a compatible target, such as Google Drive in a browser. You can also drag directly from a file pane.
-- **Copy, move, or archive.** Choose a destination and select **Copy all**, **Move all**, or **Create ZIP…**. These commands use the entire basket. Checkboxes affect dragging only.
+- **拖到其他程式**。直接拖曳檔名可帶出單一項目。勾選多個項目後，拖曳「拖曳已選」或「拖曳全部」到接受檔案的視窗，例如瀏覽器中的 Google Drive 上傳區。也可以從檔案欄直接拖出。
+- **複製、移動或打包**。先選目的地，再按「複製全部」、「移動全部」或「壓縮成 ZIP…」。**勾選只影響拖曳**，這三個操作會處理整個暫存籃。
 
-The basket holds paths. Removing an entry or clearing the list leaves the files in place. Quitting or restarting for an update clears the basket.
+暫存籃只記住項目位置。移除項目或清空清單不會刪除原檔，結束程式或更新重啟後清單會清空。
 
-### Quick access → Frequent
+### 快速存取 → 常用（開發版）
 
-Right-click files and choose **Add to Frequent**. Pinned files stay at the top across restarts. Click a name to open the file or use the location button to reveal it. Unpinning leaves the file on disk and it can still appear in the ranking.
+在一個或多個檔案上按右鍵，選 **加入常用**。手動加入的檔案會固定在上方，重新啟動後仍會保留。點檔名可開啟檔案，點所在位置按鈕可找到它。取消固定會保留原檔，符合排行的檔案仍可能出現。
 
-The lower section shows the **five most used unpinned files** by default. Under **Settings → Browsing → Quick access · Most used files**, choose 1–100. Set it to **0** to show only pinned files and skip reading Windows history.
+下方預設列出互動次數最高的 **5 個其他檔案**。在 **設定 → 檔案瀏覽 → 快速存取 · 常用排行顯示數量** 可選 1 至 100，設為 **0** 就只顯示手動加入的檔案，開啟清單時也不會讀取 Windows 紀錄。
 
-AlderFlow reads the current account’s Windows Jump Lists when you open Frequent. For each path, it takes the highest interaction count across lists and breaks ties by most recent interaction. Windows may retain moved or offline files and omit other activity, so counts can differ from the number of times you opened a file manually.
+排行取自目前帳號的 Windows 跳躍清單（Jump Lists）。同一路徑只取最高計數，同次數時最近互動的排前面。Windows 保留的紀錄有限，可能包含已移動或離線的檔案，次數無法代表完整的手動開啟歷史。
 
-### Paste, rename, and undo
+### 智慧貼上、改名與復原
 
-| Action | Result |
+| 操作 | 結果 |
 | --- | --- |
-| Press `Ctrl + V` in the destination | Copy or move files from the clipboard. An image, plain text, a recognized table, or a single HTTP(S) URL becomes a PNG, TXT, CSV, or URL shortcut respectively. |
-| Select multiple items and press `F2` | Replace text or add a prefix, suffix, modification date, or sequence number. Preview the new names before applying. |
-| Press `Ctrl + Z` | Review the latest eligible operation. For an earlier operation, open **History** with `Ctrl + Shift + H`, select the record, and review the changes before confirming. |
+| 在目的資料夾按  | 複製或移動已複製、剪下的檔案。剪貼簿若是圖片、純文字、可辨識的表格或單一 HTTP(S) 網址，分別建立 PNG、TXT、CSV 或 URL 捷徑。 |
+| 多選後按  | 可取代文字，或在檔名中加入前後綴、檔案修改日期與流水號。先檢視新檔名，再套用。 |
+| 按  | 檢視最近一筆可復原操作。也可按  開啟「操作紀錄」，選取較早的項目後檢視並確認復原。 |
 
-History stays on this device for 30 days. Undo may skip conflicting, changed, or unidentified items. Clearing a record removes the option to undo that operation through History.
+操作紀錄在本機保留 30 天。復原會略過衝突、已修改或無法辨識的項目。手動清除紀錄後，無法再用該筆紀錄復原。
 
-## Search and disk usage
+## 搜尋與空間分析
 
-- **Search this folder.** Type or press `Ctrl + F` to filter the current list by name or extension. Select **Include subfolders** and press `Enter` to search deeper. Press `Esc` to return to the original view.
-- **Quick search.** Press `Ctrl + Shift + F`. Choose a folder for a temporary search or use locations already scanned in Disk usage. Select Standard, Fuzzy, or Regex mode. Click the star to save the query, scope, and filters.
+- **搜尋目前資料夾**。按 ，依名稱搜尋目前資料夾及子資料夾。
+- **高速搜尋**。按 ，選擇資料夾建立暫時清單，或搜尋空間分析已掃描的位置。可選一般、模糊或正規表示式，按星號可儲存查詢、範圍和篩選條件。
 
-| Query | Finds |
+| 搜尋範例 | 用途 |
 | --- | --- |
-| `ext:mp4 size:>1GB` | MP4 videos larger than 1 GB |
-| `type:document modified:7d` | Documents modified in the last seven days |
-| `^report-[0-9]+\.pdf$` | Names such as `report-42.pdf` in Regex mode |
+|  | 大於 1 GB 的 MP4 影片 |
+|  | 最近 7 天修改過的文件 |
+|  | 在正規表示式模式下找出如  的檔名 |
 
-In **Disk usage**, choose a drive or add a folder and select **Start scan**. Use **Overview** for the distribution, **Browse** to drill into folders, and **Cleanup** to find large files. Scan settings let you exclude or protect locations. Create a snapshot under **History** to compare space usage after a later scan. Snapshots store metadata and cannot restore file contents.
+從側欄開啟 **空間分析**，選擇磁碟或加入資料夾後按「開始掃描」。從「總覽」查看容量分布，在「瀏覽」逐層查看資料夾，或到「清理」找大型檔案。可在掃描設定指定排除或保護的位置。到「歷史」建立快照，下次掃描後即可比較容量變化。快照只記錄中繼資料，無法還原檔案內容。
 
-## Settings and updates
+## 設定與更新
 
-- **Appearance** controls language, system/light/dark themes, thumbnails, and free space indicators.
-- **Tabs & startup** controls session restore and whether new tabs use the current folder or a specific directory. Opening a location from another app reuses a matching tab when available.
-- **Browsing** controls the view and sort order for new tabs, plus hidden items. Auto uses large icons for ordinary folders containing supported images or videos and Details elsewhere.
+- **外觀**可設定語言、系統／淺色／深色主題、縮圖及磁碟可用空間。
+- **分頁與啟動**可還原上次分頁，並設定新分頁使用目前位置或指定資料夾。從其他程式傳入的路徑會優先使用已開啟的相同分頁。
+- **檔案瀏覽**可設定新分頁的檢視、排序及隱藏項目。「自動」會在含支援圖片或影片的一般資料夾使用大圖示，其餘使用詳細資料。
 
-Go to **Settings → Version**, choose **Stable** or **Development**, then select **Check for updates**. Read the notes in your display language and confirm the download to restart with the new version. Choosing a channel alone leaves the current build in place.
+在 **設定 → 版本** 選擇「穩定版」或「開發版」，按 **檢查更新**。閱讀所選語言的更新內容後，再決定是否下載並重新啟動。切換頻道後也要確認下載才會更換版本。
 
-**Only show newer versions** is on by default. To return from Development to an older stable release, turn it off, choose Stable, and check again. Before updating, finish background work and scans, close other AlderFlow windows, and apply or discard pending Windows integration changes.
+「只顯示較新的版本」預設開啟。若想從開發版回到較舊的穩定版，請關閉此選項、選擇穩定版並重新檢查。更新前請完成背景工作與掃描、關閉其他 AlderFlow 視窗，並套用或捨棄未儲存的整合變更。
 
-## Shortcuts
+## 快捷鍵
 
-| Shortcut | Action |
+| 快捷鍵 | 功能 |
 | --- | --- |
-| `Ctrl + T` / `Ctrl + W` | Open / close a tab |
-| `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
-| `Ctrl + L` / `Alt + ↑` | Enter a path / go up one level |
-| `Ctrl + D` / `Ctrl + H` | Toggle folder favorite / hidden items |
-| `Ctrl + Shift + C` | Copy full paths |
-| `F2` / `F7` / `Space` | Rename / create folder / preview |
-| `F9` / `Tab` | Toggle dual panes / switch panes |
-| `F8` / `F6` | Copy / move to the opposite pane |
-| `Ctrl + B` / `Ctrl + Shift + B` | Add to Basket / open Basket |
-| `Ctrl + F` / `Ctrl + Shift + F` | Search this folder / Quick search |
-| `Ctrl + Z` / `Ctrl + Shift + H` | Review undo / open History |
+|  ／  | 新增／關閉分頁 |
+|  ／  | 下一個／上一個分頁 |
+|  ／  | 輸入路徑／前往上層 |
+|  ／  | 收藏目前資料夾／切換隱藏項目 |
+|  | 複製完整路徑 |
+|  ／  ／  | 重新命名／新增資料夾／預覽 |
+|  ／  | 切換單雙欄／切換作用欄 |
+|  ／  | 複製／移到對側 |
+|  ／  | 加入／開啟暫存籃 |
+|  ／  | 搜尋目前資料夾／高速搜尋 |
+|  ／  | 檢視復原內容／開啟操作紀錄 |
 
-## FAQ
+## 常見問題
 
-**Why can’t I open some archives?** AlderFlow creates ZIP files. Browsing and extracting ZIP and 7z archives requires a compatible Windows `archiveint.dll`. Encrypted entries cannot be decrypted.
+**為什麼部分壓縮檔無法開啟？** AlderFlow 能建立 ZIP。瀏覽與解壓縮 ZIP、7z 需要 Windows 提供相容的 。目前不支援解密加密項目。
 
-**How do I stop background operation or restore Windows settings?** Right-click the tray icon and exit AlderFlow to stop the resident process. To restore folder handling, use **Settings → Windows → Restore original settings**.
+**如何停止常駐或還原整合？** 在系統匣右鍵選「結束 AlderFlow」可停止常駐。要還原 Windows 開啟方式，請在 **設定 → Windows 整合** 選「還原整合前的設定」。
 
-**How do I uninstall?** Use Windows **Installed apps** or run `Uninstall.exe` in the installation directory. Finish any needed undo operations first. Uninstall removes the account’s installed profile under `%LOCALAPPDATA%\AlderFlow`, including history, associated indexes, and snapshots. For a portable copy, exit the app, back up any needed files under `Data`, and remove the extracted folder.
+**如何移除？** 安裝版可透過 Windows「已安裝的應用程式」或安裝目錄的  移除。解除安裝會清除該帳號在  的安裝版設定、操作紀錄及相關索引與快照，請先完成需要的復原。攜帶版請先關閉，備份需要的  資料後再刪除解壓縮目錄。
 
-## Build from source
+## 從原始碼建置
 
-On Windows x64, install Git, stable Rust (`x86_64-pc-windows-msvc`), Visual Studio Build Tools with Desktop development with C++, the Windows SDK (`rc.exe`, `makeappx.exe`, and `signtool.exe`), PowerShell 7, and the 64-bit .NET Framework 4.x compiler `csc.exe`.
+在 Windows x64 準備 Git、Rust stable（）、Visual Studio Build Tools 的 C++ 桌面開發工作負載、Windows SDK（、、）、PowerShell 7 和 .NET Framework 4.x 的 64 位元 。
 
-```powershell
-git clone https://github.com/mashiro7916/AlderFlow.git
-Set-Location .\AlderFlow
-cargo build --release --locked --target-dir .\target
-.\target\release\alderflow.exe
-```
 
-For the development branch, run `git switch develop` before building. A direct build stores its profile in `%LOCALAPPDATA%\AlderFlowDev`. To package the installer and portable ZIP, run the following from the repository root. Outputs go to `發佈版`.
 
-```powershell
-pwsh -NoProfile -File .\distribution\package.ps1 -BaseDir "$PWD"
-```
+若要使用開發分支，請在建置前執行 。直接執行建置結果時，設定存放在 。要產生安裝檔和攜帶版，請在專案根目錄執行以下指令，輸出位於 。
+
+
+
+開發者可參閱 [英文架構文件](docs/ARCHITECTURE.md)，了解啟動流程、檔案操作、索引、Windows 整合與發版方式。

@@ -9,38 +9,21 @@ impl Browser {
             cx.notify();
             return;
         }
-        let m = event.keystroke.modifiers;
-        if self.dialog.is_none() {
-            if self.jobs_open {
-                if k == "escape" {
-                    self.jobs_open = false;
-                    self.focus.focus(w, cx);
-                    cx.notify();
-                } else {
-                    Self::dialog_navigation(&k, m.shift, w, cx);
-                }
-                cx.stop_propagation();
-                return;
+        if self.dialog.is_none() && !self.space.visible && self.tree_dock.focused(w, cx) {
+            return;
+        }
+        if self.folder_menu_key(&k, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.jobs_open || self.more_open {
+            if k == "escape" {
+                self.jobs_open = false;
+                self.more_open = false;
+                cx.notify();
             }
-            let crumb = match k.as_str() {
-                "space" => "enter",
-                "left" => "up",
-                "right" => "down",
-                "tab" if m.shift => "up",
-                "tab" => "down",
-                _ => &k,
-            };
-            if self.folder_menu_key(crumb, w, cx) {
-                cx.stop_propagation();
-                return;
-            }
-            if self.menu.is_some() || self.more_open {
-                self.menu_key(&k, event, w, cx);
-                return;
-            }
-            if !self.space.visible && self.tree_dock.focused(w, cx) {
-                return;
-            }
+            cx.stop_propagation();
+            return;
         }
         if self.marquee.is_some() {
             if k == "escape" {
@@ -69,16 +52,8 @@ impl Browser {
         }
         if self.dialog.is_some() {
             if self.input.focus_handle(cx).is_focused(w) {
-                // Leave normal text editing and IME composition to AlderInput.
-                if k == "tab" && !self.input.read(cx).composing() {
-                    Self::dialog_navigation(&k, m.shift, w, cx);
-                    cx.stop_propagation();
-                }
                 return;
             }
-            // Focusable buttons activate natively on key-up. The window's
-            // default action only applies while no button owns the focus.
-            let default = self.focus.is_focused(w);
             match k.as_str() {
                 "escape"
                     if matches!(self.dialog, Some(Modal::Locks))
@@ -94,13 +69,20 @@ impl Browser {
                     cx.notify();
                 }
                 "escape" => self.dismiss(w, cx),
-                "enter" if default && !event.is_held => self.submit(w, cx),
-                "space" if default && matches!(self.dialog, Some(Modal::Preview(_))) => self.dismiss(w, cx),
-                _ => Self::dialog_navigation(&k, m.shift, w, cx),
+                "enter" if !event.is_held => self.submit(w, cx),
+                "space" if matches!(self.dialog, Some(Modal::Preview(_))) => self.dismiss(w, cx),
+                _ => {}
             }
-            cx.stop_propagation();
             return;
         }
+        if self.menu.is_some() {
+            self.menu = None;
+            cx.notify();
+            if k == "escape" {
+                return;
+            }
+        }
+        let m = event.keystroke.modifiers;
         let p = self.active;
         use Cmd::*;
         let editor = &self.filter_inputs[p];
@@ -120,13 +102,6 @@ impl Browser {
             } else {
                 return;
             }
-        }
-        if !m.control && !m.alt && ((m.shift && k == "f10") || k == "contextmenu") {
-            if !event.is_held {
-                self.keyboard_menu(w, cx);
-            }
-            cx.stop_propagation();
-            return;
         }
         if m.control && m.shift && !m.alt {
             let mode = match k.as_str() {
@@ -222,15 +197,6 @@ impl Browser {
         cx.stop_propagation();
         if !event.is_held || matches!(command, Back | Forward | Up) {
             self.act(command, w, cx)
-        }
-    }
-
-    fn dialog_navigation(k: &str, shift: bool, w: &mut Window, cx: &mut Cx) {
-        match k {
-            "tab" if shift => w.focus_prev(cx),
-            "left" | "up" => w.focus_prev(cx),
-            "tab" | "right" | "down" => w.focus_next(cx),
-            _ => {}
         }
     }
 

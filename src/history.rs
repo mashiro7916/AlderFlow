@@ -1,7 +1,7 @@
 //! Only the serial operation worker reads or writes the on-disk journal.
 //! Never save clipboard payloads, file contents or an inferred rollback path.
 mod restore_bin;
-pub(crate) mod undo;
+mod undo;
 
 use crate::{
     shell::{self, Job, batch},
@@ -81,17 +81,10 @@ pub struct Effect {
     pub ok: bool,
     pub note: Option<String>,
     stamp: Option<Stamp>,
-    // Older journals only recorded a post-batch tree, without proof of ownership.
-    #[serde(default)]
-    verified_tree: bool,
     pub undone: bool,
     pub undo_issue: Option<String>,
 }
 impl Effect {
-    pub(crate) fn tag_key(&self) -> Option<(u64, [u8; 16], u64)> {
-        self.stamp.as_ref()?.tag_key()
-    }
-
     pub fn success(source: Option<PathBuf>, target: Option<PathBuf>) -> Self {
         Self {
             source,
@@ -99,7 +92,6 @@ impl Effect {
             ok: true,
             note: None,
             stamp: None,
-            verified_tree: false,
             undone: false,
             undo_issue: None,
         }
@@ -118,7 +110,7 @@ impl Effect {
     pub fn eligible(&self) -> bool {
         self.ok && self.note.is_none() && !self.undone && self.stamp.is_some()
     }
-    pub(crate) fn capture(&mut self, kind: Kind, proof: Option<&undo::Created>) {
+    fn capture(&mut self, kind: Kind) {
         if !self.ok || self.note.is_some() {
             return;
         }
@@ -137,17 +129,10 @@ impl Effect {
             if self.source.as_deref() == Some(p) {
                 return Err(crate::tr!("項目位置未改變", "場所は変わっていません。", "Location unchanged.").into());
             }
-            undo::completion(p, proof)
+            undo::stamp(p)
         })();
-        self.set_snapshot(snapshot, proof.is_some());
-    }
-
-    pub(crate) fn set_snapshot(&mut self, snapshot: Result<Stamp, String>, verified: bool) {
         match snapshot {
-            Ok(s) => {
-                self.verified_tree = verified && s.contains_children();
-                self.stamp = Some(s);
-            }
+            Ok(s) => self.stamp = Some(s),
             Err(reason) => self.note = Some(crate::tf!("無法安全復原。{reason}", "安全に元に戻せません。{reason}", "Cannot undo safely. {reason}")),
         }
     }
@@ -202,16 +187,7 @@ pub struct Record {
 impl Record {
     fn summarize(&mut self) {
         let mut c = Counts::default();
-        for e in &mut self.effects {
-            if matches!(self.kind, Kind::Copy | Kind::Extract) && e.eligible()
-                && !e.verified_tree && e.stamp.as_ref().is_some_and(Stamp::contains_children)
-            {
-                e.note = Some(crate::tr!(
-                    "缺少子項目建立紀錄，無法安全地復原整個資料夾。",
-                    "子項目の作成記録がないため、フォルダー全体を安全に元に戻せません。",
-                    "Cannot undo this folder because its contents have no creation records."
-                ).into());
-            }
+        for e in &self.effects {
             c.done += usize::from(e.ok);
             c.undone += usize::from(e.undone);
             c.eligible += usize::from(e.eligible());
@@ -282,17 +258,12 @@ fn now() -> String {
 
 type Outcome = Result<String, String>;
 fn created(
-    kind: Kind,
     out: Result<(String, PathBuf), String>,
     source: Option<PathBuf>,
     dest: PathBuf,
 ) -> (Outcome, Vec<Effect>) {
     match out {
-        Ok((msg, path)) => {
-            let mut effect = Effect::success(source, Some(path));
-            effect.capture(kind, None);
-            (Ok(msg), vec![effect])
-        }
+        Ok((msg, path)) => (Ok(msg), vec![Effect::success(source, Some(path))]),
         Err(msg) => (
             Err(msg.clone()),
             vec![Effect::failed(source, Some(dest), msg)],
@@ -318,7 +289,7 @@ fn execute(work: Work, progress: Arc<shell::FileProgress>) -> (Kind, Outcome, Ve
         }
         Work::Paste(data, dir) => {
             let (result, effects) =
-                created(Kind::Paste, crate::shell::paste_file::save(data, dir.clone()), None, dir);
+                created(crate::shell::paste_file::save(data, dir.clone()), None, dir);
             (Kind::Paste, result, effects)
         }
         Work::Archive(items, dir) => {
@@ -328,7 +299,6 @@ fn execute(work: Work, progress: Arc<shell::FileProgress>) -> (Kind, Outcome, Ve
                 None
             };
             let (result, effects) = created(
-                Kind::Archive,
                 crate::archive::basket_zip::create(items, dir.clone()),
                 src,
                 dir,
@@ -341,7 +311,11 @@ fn execute(work: Work, progress: Arc<shell::FileProgress>) -> (Kind, Outcome, Ve
                     paths.len(),
                     request.dest.display()
                 ));
-                (Kind::Extract, result, paths)
+                let effects = paths
+                    .into_iter()
+                    .map(|path| Effect::success(Some(request.source.clone()), Some(path)))
+                    .collect();
+                (Kind::Extract, result, effects)
             }
             Err(reason) => {
                 let effect =
@@ -350,20 +324,32 @@ fn execute(work: Work, progress: Arc<shell::FileProgress>) -> (Kind, Outcome, Ve
             }
         },
         Work::Batch(mut changes) => {
-            let mut effects = Vec::new();
-            let result = batch::apply(&mut changes, &progress, |change, target| {
-                let mut item = Effect::success(Some(change.source.clone()), Some(target.to_owned()));
-                item.capture(Kind::Batch, None);
-                effects.push(item);
-            });
-            let completed = effects.len();
-            for (i, c) in changes.into_iter().filter(|c| c.changed).enumerate().skip(completed) {
-                let target = Some(c.source.with_file_name(&c.name));
-                let reason = c.issue
-                    .or_else(|| result.as_ref().err().filter(|_| i == completed).cloned())
-                    .unwrap_or_else(|| crate::tr!("未執行", "未実行", "Not run").into());
-                effects.push(Effect::failed(Some(c.source), target, reason));
-            }
+            let mut completed = 0;
+            let result = batch::apply(&mut changes, &mut completed);
+            let effects = changes
+                .into_iter()
+                .filter(|c| c.changed)
+                .enumerate()
+                .map(|(i, c)| {
+                    let target = Some(c.source.with_file_name(&c.name));
+                    if i < completed {
+                        Effect::success(Some(c.source), target)
+                    } else {
+                        let reason = c.issue.unwrap_or_else(|| {
+                            if i == completed {
+                                result
+                                    .as_ref()
+                                    .err()
+                                    .cloned()
+                                    .unwrap_or_else(|| crate::tr!("未執行", "未実行", "Not run").into())
+                            } else {
+                                crate::tr!("未執行", "未実行", "Not run").into()
+                            }
+                        });
+                        Effect::failed(Some(c.source), target, reason)
+                    }
+                })
+                .collect();
             (Kind::Batch, result, effects)
         }
         Work::Undo(_) | Work::ClearHistory => unreachable!(),
@@ -545,13 +531,14 @@ impl Journal {
             (idx, result)
         } else {
             let at = now();
-            let (kind, mut result, effects) = execute(work, progress);
-            for e in &effects {
+            let (kind, mut result, mut effects) = execute(work, progress);
+            for e in &mut effects {
                 if kind == Kind::Move && e.ok {
                     if let Some(source) = &e.source {
                         moved.push(source.clone())
                     }
                 }
+                e.capture(kind);
             }
             if result.is_ok() && effects.iter().any(|e| !e.ok) {
                 let count = effects.iter().filter(|e| e.ok).count();

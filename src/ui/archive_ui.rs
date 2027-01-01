@@ -87,7 +87,7 @@ impl Extraction {
         }
     }
 
-    pub(crate) fn extract(&self) -> Result<Vec<crate::history::Effect>, String> {
+    pub(crate) fn extract(&self) -> Result<Vec<PathBuf>, String> {
         match &self.index {
             Some(index) => index.extract(&self.base, &self.selected, &self.dest),
             None => Archive::open(&self.source)?.extract(&self.base, &self.selected, &self.dest),

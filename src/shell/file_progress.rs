@@ -1,7 +1,6 @@
 //! State shared by the file-operation worker, the Shell progress sink and
 //! the jobs panel. No Shell/COM object is accessed from the UI thread.
-use super::identity::Guards;
-use std::{path::Path, sync::{Arc, Condvar, Mutex, MutexGuard}};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 #[derive(Default)]
 struct State {
@@ -18,33 +17,9 @@ struct State {
 pub struct FileProgress {
     state: Mutex<State>,
     wake: Condvar,
-    guards: Option<Arc<Guards>>,
 }
 
 impl FileProgress {
-    pub(crate) fn source_tag_key(&self, path: &Path) -> Option<(u64, [u8; 16], u64)> {
-        self.guards.as_ref()?.source_tag_key(path)
-    }
-
-    pub(crate) fn guarded(guards: Arc<Guards>) -> Self {
-        Self { guards: Some(guards), ..Self::default() }
-    }
-
-    pub(crate) fn validate_sources(&self) -> Result<(), String> {
-        if self.cancelled() {
-            return Err(crate::tr!("已取消排隊的檔案操作。", "待機中のファイル操作をキャンセルしました。", "Queued file operation canceled.").into());
-        }
-        self.guards.as_ref().map_or(Ok(()), |g| g.check_work())
-    }
-
-    pub(super) fn validate_destination(&self) -> Result<(), String> {
-        self.guards.as_ref().map_or(Ok(()), |g| g.check_destination())
-    }
-
-    pub(crate) fn validate_path(&self, path: &Path) -> Result<(), String> {
-        self.guards.as_ref().map_or(Ok(()), |g| g.check_source(path))
-    }
-
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }

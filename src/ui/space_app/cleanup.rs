@@ -48,10 +48,6 @@ impl SpacePanel {
         }
         if !self.plan.remove(&i) {
             let r = &self.data.rows[i];
-            if self.data.is_stale(i) {
-                self.error(space::stale_label());
-                return;
-            }
             if !self.cfg.can_plan(r) {
                 self.error(crate::tr!(
                     "這個項目受到保護或不在本機。",
@@ -103,7 +99,7 @@ impl SpacePanel {
             });
             for &i in group {
                 let r = &self.data.rows[i];
-                if Some(i) == keep || self.data.is_stale(i) || !self.cfg.can_plan(r) {
+                if Some(i) == keep || !self.cfg.can_plan(r) {
                     self.plan.remove(&i);
                 } else {
                     self.plan.insert(i);
@@ -131,7 +127,7 @@ fn keeper_for(dups: &Duplicates, target: usize, queued: impl Fn(usize) -> bool) 
 }
 
 fn allowed_target(data: &Catalog, cfg: &Settings, target: usize) -> bool {
-    !data.is_stale(target) && data.rows.get(target).is_some_and(|row| {
+    data.rows.get(target).is_some_and(|row| {
         !row.dir
             && !row.online
             && row.links <= 1
@@ -299,8 +295,7 @@ impl Browser {
             s.plan.remove(&target);
             s.plan_totals();
             if s.find.plan_base {
-                let find = &s.find;
-                s.matches.retain(|&i| find.plan_id(i) != Some(target));
+                s.matches.retain(|&i| i != target);
             }
             s.info(crate::tf!(
                 "已將「{}」移至資源回收筒。重複清單已更新，容量統計會在更新索引後重算。",
@@ -314,8 +309,7 @@ impl Browser {
             let duplicates = Arc::make_mut(&mut s.dups);
             duplicates.remove_many(&s.data, &targets);
             if s.find.plan_base {
-                let find = &s.find;
-                s.matches.retain(|&i| find.plan_id(i).is_none_or(|p| !targets.contains(&p)));
+                s.matches.retain(|i| !targets.contains(i));
             }
             s.plan_totals();
             s.info(crate::tf!(

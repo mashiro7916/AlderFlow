@@ -94,7 +94,7 @@ impl Browser {
             return;
         }
         let added = self.frequent_files.toggle(paths);
-        let save = self.publish_profile(cx);
+        let save = self.snapshot(cx).write();
         if matches!(self.dialog, Some(Modal::Frequent(_))) {
             self.problem = save.err().unwrap_or_default();
         } else if let Err(e) = save {

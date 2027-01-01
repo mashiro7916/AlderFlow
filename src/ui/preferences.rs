@@ -106,12 +106,12 @@ impl Browser {
     }
 
     pub(super) fn save_preferences(&mut self, cx: &mut Cx) {
-        self.settings.notice = match self.publish_profile(cx) {
+        self.settings.notice = match self.snapshot(cx).write() {
             Ok(()) => String::new(),
             Err(e) => crate::tf!(
-                "這次變更只在本次執行生效，無法儲存設定。{e}",
-                "設定を保存できません。変更は今回の起動中のみ有効です。{e}",
-                "Couldn’t save settings. Changes apply only until you quit. {e}"
+                "這次變更只在目前視窗生效，無法儲存設定。{e}",
+                "設定を保存できません。変更はこのウィンドウでのみ有効です。{e}",
+                "Couldn’t save settings. Changes apply only to this window. {e}"
             ),
         };
         cx.notify();

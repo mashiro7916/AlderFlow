@@ -24,7 +24,7 @@ pub(super) fn choice(
 ) -> Stateful<Div> {
     let color = if selected { TEAL } else { SECONDARY };
     line()
-        .id((group, index)).keyboard_button()
+        .id((group, index))
         .flex_1()
         .min_w_0()
         .h(px(36.))
@@ -39,7 +39,6 @@ pub(super) fn choice(
         .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(!selected, |d| d.hover(|d| d.bg(rgb(HOVER))))
         .when(selected, |d| d.child(icon("\u{e73e}", color, 12.)))
-        .tooltip(tip(label))
         .child(div().min_w_0().truncate().child(label))
 }
 
@@ -165,7 +164,7 @@ impl Browser {
             let path = OsString::from_wide(wide).to_string_lossy().into_owned();
             options = options.child(
                 line()
-                    .id("settings-chosen-path").keyboard_button()
+                    .id("settings-chosen-path")
                     .w_full()
                     .py_2()
                     .gap_2()
@@ -217,7 +216,7 @@ impl Browser {
                 .tooltip(tip(label))
                 .child(icon(glyph, if enabled { SECONDARY } else { DISABLED }, 13.))
                 .when(enabled, |d| {
-                    d.keyboard_button().cursor_pointer()
+                    d.cursor_pointer()
                         .hover(|d| d.bg(rgb(HOVER)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.prefs.frequent_limit = next;
@@ -375,7 +374,7 @@ impl Browser {
         let mut nav = div()
             .id("settings-nav")
             .h_full()
-            .w(if bounds.width < px(740.) { px(60.) } else { px(180.) })
+            .w(px(172.))
             .flex_shrink_0()
             .overflow_y_scroll()
             .border_r_1()
@@ -397,7 +396,7 @@ impl Browser {
             let color = if selected { TEAL } else { SECONDARY };
             nav = nav.child(
                 line()
-                    .id(("settings-page", target as usize)).keyboard_button()
+                    .id(("settings-page", target as usize))
                     .h(px(38.))
                     .w_full()
                     .mb_1()
@@ -408,9 +407,8 @@ impl Browser {
                     .text_color(rgb(color))
                     .when(selected, |d| d.bg(rgb(MINT)).font_weight(FontWeight::SEMIBOLD))
                     .when(!selected, |d| d.hover(|d| d.bg(rgb(HOVER))))
-                    .tooltip(tip(label))
                     .child(icon(glyph, color, 16.))
-                    .when(bounds.width >= px(740.), |d| d.child(div().min_w_0().truncate().child(label)))
+                    .child(label)
                     .when(target == Windows && pending, |d| {
                         d.child(div().flex_1()).child(div().size(px(6.)).rounded_full().bg(rgb(TEAL)))
                     })

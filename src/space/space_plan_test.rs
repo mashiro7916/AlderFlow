@@ -1,11 +1,30 @@
 //! These tests only prepare work. The Windows shell never receives a delete or move.
 use super::*;
-use super::test_fixture::Fixture;
 use std::fs;
 
-impl Fixture {
+struct Sample(PathBuf);
+
+impl Sample {
+    fn new() -> Self {
+        let root = fs::canonicalize(r"D:\GPT_Report\alderflow\target").unwrap();
+        assert!(
+            std::env::current_exe()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .starts_with(&root)
+        );
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = root.join(format!("plan-v012-{}-{nonce}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
     fn catalog(&self) -> (Settings, Catalog) {
-        let root = self.path().join("files");
+        let root = self.0.join("files");
         fs::create_dir(&root).unwrap();
         for (name, contents) in [
             ("general.txt", "selected by hand"),
@@ -16,16 +35,31 @@ impl Fixture {
         }
         let mut settings = Settings {
             roots: vec![root],
-            location: Some(self.path().to_path_buf()),
+            location: Some(self.0.clone()),
             ..Settings::default()
         };
         settings.compare.pictures = false;
         settings.compare.videos = false;
         let c = Control::default();
         let rows =
-            crate::space::scan::scan(&settings.roots, &[], &[], &c, &self.path().join("journal.json"))
+            crate::space::scan::scan(&settings.roots, &[], &[], &c, &self.0.join("journal.json"))
                 .unwrap();
         (settings, Catalog::build(rows, &c).unwrap())
+    }
+}
+
+impl Drop for Sample {
+    fn drop(&mut self) {
+        let root = fs::canonicalize(r"D:\GPT_Report\alderflow\target").unwrap();
+        let path = fs::canonicalize(&self.0).unwrap();
+        assert_eq!(path.parent(), Some(root.as_path()));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("plan-v012-")
+        );
+        fs::remove_dir_all(path).unwrap();
     }
 }
 
@@ -38,7 +72,7 @@ fn id(data: &Catalog, name: &str) -> usize {
 
 #[test]
 fn v012_plain_plan_checks_identity_protection_and_snapshot_without_duplicate_scan() {
-    let sample = Fixture::new();
+    let sample = Sample::new();
     let (mut cfg, mut data) = sample.catalog();
     let file = id(&data, "general.txt");
     let path = data.rows[file].path.clone();
@@ -66,11 +100,11 @@ fn v012_plain_plan_checks_identity_protection_and_snapshot_without_duplicate_sca
 #[test]
 fn v012_mixed_plan_keeps_a_verified_copy_and_rejects_changed_keeper() {
     use crate::media_compare::{self, Delta};
-    let sample = Fixture::new();
+    let sample = Sample::new();
     let (cfg, data) = sample.catalog();
     let c = Control::default();
     c.begin_compare();
-    media_compare::find(&data, &cfg, &sample.path().join("hashes.bin"), &c).unwrap();
+    media_compare::find(&data, &cfg, &sample.0.join("hashes.bin"), &c).unwrap();
     let mut d = Duplicates::default();
     for event in std::mem::take(&mut *c.events.lock().unwrap()) {
         if let Delta::Exact(group) = event {

@@ -1,6 +1,53 @@
 use super::{Catalog, Control, Duplicates, Output, Settings, Task, run};
-use crate::space::{IndexStep, test_fixture::Fixture};
-use std::fs;
+use crate::space::IndexStep;
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Fixture {
+    parent: PathBuf,
+    path: PathBuf,
+}
+impl Fixture {
+    fn create() -> Self {
+        let parent = fs::canonicalize(r"D:\GPT_Report\alderflow\target").unwrap();
+        assert!(
+            std::env::current_exe()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .starts_with(&parent)
+        );
+        let leaf = format!(
+            "index-progress-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = parent.join(leaf);
+        fs::create_dir(&path).unwrap();
+        Self { parent, path }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Ok(path) = self.path.canonicalize() {
+            if path.parent() == Some(self.parent.as_path())
+                && path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("index-progress-test-")
+            {
+                fs::remove_dir_all(path).expect("release own test folder");
+            }
+        }
+    }
+}
 
 fn scan(label: &str, cfg: &Settings, previous: &Catalog, files: u64, bytes: u64) -> Catalog {
     let c = Control::default();
@@ -66,15 +113,15 @@ fn scan(label: &str, cfg: &Settings, previous: &Catalog, files: u64, bytes: u64)
 
 #[test]
 fn index_scan_progress_retains_totals() {
-    let fixture = Fixture::new();
-    let root = fixture.path().join("scan");
+    let fixture = Fixture::create();
+    let root = fixture.path.join("scan");
     fs::create_dir(&root).unwrap();
     for i in 0..600 {
         fs::write(root.join(format!("f{i}.dat")), [7u8; 32]).unwrap();
     }
     let cfg = Settings {
         roots: vec![root.clone()],
-        location: Some(fixture.path().to_path_buf()),
+        location: Some(fixture.path.clone()),
         ..Settings::default()
     };
     let empty = Catalog::default();
@@ -116,15 +163,15 @@ fn index_scan_progress_retains_totals() {
 fn compare_queue_runs_once_after_scan_or_saved_load() {
     use super::{CompareStart, IndexWork, compare_start, take_queued_compare};
     use crate::media_compare::Delta;
-    let fixture = Fixture::new();
-    let root = fixture.path().join("queue-files");
+    let fixture = Fixture::create();
+    let root = fixture.path.join("queue-files");
     fs::create_dir(&root).unwrap();
     fs::write(root.join("a.txt"), b"queue sample").unwrap();
     fs::write(root.join("b.txt"), b"queue sample").unwrap();
     fs::write(root.join("c.txt"), b"not the same").unwrap();
     let cfg = Settings {
         roots: vec![root],
-        location: Some(fixture.path().to_path_buf()),
+        location: Some(fixture.path.clone()),
         ..Settings::default()
     };
     let empty = Catalog::default();
@@ -203,8 +250,8 @@ fn compare_queue_runs_once_after_scan_or_saved_load() {
 fn single_duplicate_action_requires_a_real_pair_and_keeps_other_groups() {
     use super::cleanup::forget_duplicate;
     use crate::media_compare::Delta;
-    let fixture = Fixture::new();
-    let root = fixture.path().join("files");
+    let fixture = Fixture::create();
+    let root = fixture.path.join("files");
     let nested = root.join("sub");
     fs::create_dir_all(&nested).unwrap();
     for (name, content) in [
@@ -219,7 +266,7 @@ fn single_duplicate_action_requires_a_real_pair_and_keeps_other_groups() {
     }
     let mut cfg = Settings {
         roots: vec![root.clone()],
-        location: Some(fixture.path().to_path_buf()),
+        location: Some(fixture.path.clone()),
         ..Settings::default()
     };
     cfg.compare.names = true;
@@ -325,16 +372,16 @@ fn v011_workspace_switch_preserves_each_scroll_and_last_analysis_section() {
 
 #[test]
 fn v012_compare_new_folder_without_overwriting_the_saved_index() {
-    let fixture = Fixture::new();
-    let root = fixture.path().join("selected");
-    let old = fixture.path().join("saved");
+    let fixture = Fixture::create();
+    let root = fixture.path.join("selected");
+    let old = fixture.path.join("saved");
     fs::create_dir_all(&root).unwrap();
     fs::create_dir_all(&old).unwrap();
     fs::write(old.join("other.txt"), b"old").unwrap();
     fs::write(root.join("clip-a.txt"), b"same").unwrap();
     fs::write(root.join("clip-b.txt"), b"same").unwrap();
     let cfg = Settings {
-        location: Some(fixture.path().to_path_buf()),
+        location: Some(fixture.path.clone()),
         scope: vec![root.clone()],
         roots: vec![old],
         ..Settings::default()

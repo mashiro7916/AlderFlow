@@ -71,7 +71,7 @@ Write-AlderResource $app 'core.gz'
 Write-AlderResource $entry 'entry.gz'
 Write-AlderResource $uninstaller 'remove.gz'
 $setup=Join-Path $out 'AlderFlow-Setup-x64.exe'
-& $csc @compile '/r:System.Web.Extensions.dll' "/out:$setup" "/resource:$stage\core.gz,core.gz" "/resource:$stage\entry.gz,entry.gz" "/resource:$stage\remove.gz,remove.gz" "/resource:$stage\menu.gz,menu.gz" $menuCert $program $versionSource $menuCode (Join-Path $dist 'LanguageDialog.cs') (Join-Path $dist 'Wizard.cs')
+& $csc @compile '/r:System.Web.Extensions.dll' "/out:$setup" "/resource:$stage\core.gz,core.gz" "/resource:$stage\entry.gz,entry.gz" "/resource:$stage\remove.gz,remove.gz" "/resource:$stage\menu.gz,menu.gz" $menuCert $program $versionSource $menuCode (Join-Path $dist 'Wizard.cs')
 if ($LASTEXITCODE -ne 0){throw '無法編譯安裝程式。'}
 if ($InstallerOnly) { Write-Output $setup; return }
 $standalone=Join-Path $out 'AlderFlow-Uninstall-x64.exe'

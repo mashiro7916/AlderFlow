@@ -2,7 +2,6 @@
 //! Paths are blobs of Windows UTF-16 code units, including unpaired surrogates.
 use crate::space::{Control, IndexStep, Row};
 use std::{
-    collections::HashSet,
     ffi::{CStr, CString, OsString, c_char, c_int, c_void},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
@@ -364,81 +363,26 @@ fn exists(path: &Path) -> Result<bool> {
 
 const COLUMNS: &str = "path,is_dir,size,allocated,modified,volume,file_id,links,online";
 
-// Preserve the v1 table whitelist when switching update channels. Both
-// columns are nullable. Older clients explicitly name columns on insert.
-// Coverage uses the same lossless Windows UTF-16 encoding as indexed paths.
-fn has_stale(db: &Db) -> Result<bool> {
-    Ok(db.scalar("SELECT count(*) FROM pragma_table_info('af_state') WHERE name='stale'")? != 0)
-}
-
-fn stale_at(db: &Db, a: i64, b: i64) -> Result<HashSet<PathBuf>> {
-    let mut paths = HashSet::new();
-    if !has_stale(db)? {
-        return Ok(paths);
-    }
-    let mut q = db.prepare(
-        "SELECT stale FROM af_state WHERE rev IN (?1,?2) AND stale IS NOT NULL
-         UNION ALL SELECT stale FROM af_marks
-         WHERE id IN (SELECT min(id) FROM af_marks
-                      WHERE rev IN (?1,?2) AND stale IS NOT NULL GROUP BY rev)",
-    )?;
-    q.bind(1, a)?;
-    q.bind(2, b)?;
-    while q.step()? {
-        let raw = unsafe { sqlite3_column_blob(q.raw, 0) };
-        let bytes = unsafe { sqlite3_column_bytes(q.raw, 0) };
-        if raw.is_null() || bytes < 2 || bytes % 2 != 0 {
-            return Err(crate::tr!("無法讀取索引涵蓋範圍。", "インデックスの対象範囲を読み取れません。", "Cannot read index coverage.").into());
-        }
-        let data = unsafe { std::slice::from_raw_parts(raw.cast::<u8>(), bytes as usize) };
-        let mut path = Vec::new();
-        for unit in data.chunks_exact(2) {
-            match u16::from_le_bytes([unit[0], unit[1]]) {
-                0 if !path.is_empty() => {
-                    paths.insert(PathBuf::from(OsString::from_wide(&path)));
-                    path.clear();
-                }
-                0 => {}
-                ch => path.push(ch),
-            }
-        }
-        if !path.is_empty() {
-            return Err(crate::tr!("索引涵蓋範圍不完整。", "インデックスの対象範囲が不完全です。", "Incomplete index coverage.").into());
-        }
-    }
-    Ok(paths)
-}
-
-pub fn revision_matches(path: &Path, expected: Option<i64>) -> Result<bool> {
-    let Some(rev) = expected else {
-        return Ok(false);
-    };
-    Ok(Db::open(path, false)?.scalar("SELECT rev FROM af_state")? == rev)
-}
-
-pub fn load(path: &Path, control: &Control) -> Result<(Vec<Row>, i64)> {
+pub fn load(path: &Path, control: &Control) -> Result<Vec<Row>> {
     control.check()?;
     if !exists(path)? {
-        return Ok((Vec::new(), 0));
+        return Ok(Vec::new());
     }
     let db = Db::open(path, false)?;
-    db.controlled(false, control, || {
-        let rev = db.scalar("SELECT rev FROM af_state")?;
-        *control.stale.lock().unwrap() = stale_at(&db, rev, rev)?;
-        let mut q = db.prepare(&format!(
-            "SELECT {COLUMNS} FROM af_versions WHERE dead IS NULL ORDER BY seq"
-        ))?;
-        let mut rows = Vec::new();
-        while q.step()? {
-            let row = q.row()?;
-            if rows.len() % 512 == 0 {
-                control.check()?;
-                control.progress(rows.len() as u64 + 1, 0, &row.path);
-            }
-            rows.push(row);
+    let mut q = db.prepare(&format!(
+        "SELECT {COLUMNS} FROM af_versions WHERE dead IS NULL ORDER BY seq"
+    ))?;
+    let mut rows = Vec::new();
+    while q.step()? {
+        let row = q.row()?;
+        if rows.len() % 512 == 0 {
+            control.check()?;
+            control.progress(rows.len() as u64 + 1, 0, &row.path);
         }
-        Ok((rows, rev))
-    })
+        rows.push(row);
+    }
+    control.check()?;
+    Ok(rows)
 }
 
 // The SQLite progress callback also covers long DELETE/UPDATE statements.
@@ -461,64 +405,42 @@ unsafe extern "C" fn check_progress(ctx: Handle) -> c_int {
     1
 }
 
-impl Db {
-    // Keep the cancellation callback on the connection only for the action.
-    // ROLLBACK and COMMIT must never be interrupted by it.
-    fn controlled<T>(
-        &self,
-        write: bool,
-        control: &Control,
-        action: impl FnOnce() -> Result<T>,
-    ) -> Result<T> {
-        struct Handler<'a>(&'a Db);
-        impl Drop for Handler<'_> {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_progress_handler(self.0.0, 0, None, ptr::null_mut());
-                }
-            }
-        }
-        control.check()?;
-        self.transaction(write, || {
-            let mut progress = Progress {
-                control,
-                error: None,
-            };
-            unsafe {
-                sqlite3_progress_handler(
-                    self.0,
-                    40_000,
-                    Some(check_progress),
-                    ptr::from_mut(&mut progress).cast(),
-                );
-            }
-            let handler = Handler(self);
-            let result = action();
-            drop(handler);
-            if let Some(e) = progress.error {
-                return Err(e);
-            }
-            let value = result?;
-            if write {
-                control.seal()?;
-            } else {
-                control.check()?;
-            }
-            Ok(value)
-        })
-    }
-}
-
-pub fn save(path: &Path, rows: &[Row], control: &Control) -> Result<(Vec<u64>, i64)> {
+pub fn save(path: &Path, rows: &[Row], control: &Control) -> Result<()> {
     control.check()?;
     control.index_step("準備儲存空間索引", rows.len(), IndexStep::Finalizing, None);
     let db = Db::open(path, true)?;
     db.exec("PRAGMA temp_store=MEMORY")?;
-    db.controlled(true, control, || {
-        update(&db, rows, control)?;
-        let ids = snapshot_ids(&db)?;
+    let mut progress = Progress {
+        control,
+        error: None,
+    };
+    struct Handler<'a>(&'a Db);
+    impl Drop for Handler<'_> {
+        fn drop(&mut self) {
+            unsafe {
+                sqlite3_progress_handler(self.0.0, 0, None, ptr::null_mut());
+            }
+        }
+    }
+    db.transaction(true, || {
+        unsafe {
+            sqlite3_progress_handler(
+                db.0,
+                40_000,
+                Some(check_progress),
+                ptr::from_mut(&mut progress).cast(),
+            );
+        }
+        let handler = Handler(&db);
+        let result = update(&db, rows, control);
+        drop(handler);
+        if let Some(e) = progress.error.take() {
+            return Err(e);
+        }
+        result?;
+        control.check()?;
         control.index_step("提交索引變更", rows.len(), IndexStep::Finalizing, None);
-        Ok((ids, db.scalar("SELECT rev FROM af_state")?))
+        Ok(())
     })
 }
 
@@ -594,25 +516,6 @@ fn update(db: &Db, rows: &[Row], control: &Control) -> Result<()> {
     remove.bind(1, rev)?;
     remove.run()?;
     db.exec("UPDATE af_state SET rev=rev+1")?;
-    let stale = control.stale.lock().unwrap();
-    if !stale.is_empty() {
-        if !has_stale(db)? {
-            db.exec("ALTER TABLE af_state ADD COLUMN stale BLOB;
-                     ALTER TABLE af_marks ADD COLUMN stale BLOB;")?;
-        }
-        let mut set = db.prepare("UPDATE af_state SET stale=?1")?;
-        wide.clear();
-        for path in stale.iter() {
-            control.check()?;
-            wide.extend(path.as_os_str().encode_wide());
-            wide.push(0);
-        }
-        set.bind_path(&wide)?;
-        set.run()?;
-    } else if has_stale(db)? {
-        db.exec("UPDATE af_state SET stale=NULL")?;
-    }
-    drop(stale);
     control.index_step("儲存每日容量快照", rows.len(), IndexStep::Finalizing, None);
     control.check()?;
     mark(db, true)?;
@@ -656,36 +559,21 @@ fn mark(db: &Db, daily: bool) -> Result<u64> {
             SELECT 1 FROM af_marks m WHERE m.rev>=af_versions.born AND m.rev<af_versions.dead)"
         ))?;
     }
-    if has_stale(db)? {
-        let mut coverage = db.prepare(
-            "UPDATE af_marks SET stale=(SELECT stale FROM af_state) WHERE id=?1 AND rev=?2",
-        )?;
-        coverage.bind(1, id)?;
-        coverage.bind(2, rev)?;
-        coverage.run()?;
-    }
     Ok(id as u64)
 }
 
 /// A manual snapshot ID is a Unix millisecond timestamp, advanced if necessary
 /// to remain unique under concurrent requests within the same millisecond.
-pub fn snapshot(path: &Path, control: &Control) -> Result<Vec<u64>> {
+pub fn snapshot(path: &Path) -> Result<u64> {
     let db = Db::open(path, false)?;
-    db.controlled(true, control, || {
-        mark(&db, false)?;
-        snapshot_ids(&db)
-    })
+    db.transaction(true, || mark(&db, false))
 }
 
-pub fn snapshots(path: &Path, control: &Control) -> Result<Vec<u64>> {
+pub fn snapshots(path: &Path) -> Result<Vec<u64>> {
     if !exists(path)? {
         return Ok(Vec::new());
     }
     let db = Db::open(path, false)?;
-    db.controlled(false, control, || snapshot_ids(&db))
-}
-
-fn snapshot_ids(db: &Db) -> Result<Vec<u64>> {
     let mut q = db.prepare("SELECT id FROM af_marks WHERE id >= ?1 ORDER BY id DESC")?;
     q.bind(1, snapshot_calendar()?.1)?;
     let mut ids = Vec::new();
@@ -739,14 +627,9 @@ fn delta(old: Option<Row>, new: Option<Row>) -> Result<Option<(PathBuf, i64, boo
 
 /// Compare only keys whose versions differ. Resolve each key against both full
 /// endpoints, so an unchanged second hard link can keep a file alive.
-pub fn changes(
-    path: &Path,
-    older: u64,
-    newer: Option<u64>,
-    control: &Control,
-) -> Result<Vec<(PathBuf, i64, bool)>> {
+pub fn changes(path: &Path, older: u64, newer: Option<u64>) -> Result<Vec<(PathBuf, i64, bool)>> {
     let db = Db::open(path, false)?;
-    db.controlled(false, control, || {
+    db.transaction(false, || {
         let a = revision(&db, older)?;
         let b = match newer {
             Some(id) => revision(&db, id)?,
@@ -755,8 +638,6 @@ pub fn changes(
         if a > b || newer.is_some_and(|id| id < older) {
             return Err(crate::tr!("請先選較舊的快照，再選較新的快照", "古いスナップショットを先に選択してください。", "Choose the older snapshot first.").into());
         }
-        let stale = stale_at(&db, a, b)?;
-        *control.stale.lock().unwrap() = stale.clone();
         if a == b {
             return Ok(Vec::new());
         }
@@ -784,7 +665,6 @@ pub fn changes(
         ))?;
         let mut out = Vec::new();
         while keys.step()? {
-            control.check()?;
             let q = if unsafe { sqlite3_column_type(keys.raw, 0) } == 5 {
                 // sqlite3_bind_value copies the current column into the lookup statement.
                 db.check(unsafe {
@@ -798,11 +678,6 @@ pub fn changes(
             };
             let before = at_version(q, a)?;
             let after = at_version(q, b)?;
-            // Either endpoint can be incomplete. In particular, a file
-            // created while a drive was offline is not a known addition.
-            if before.iter().chain(after.iter()).any(|r| super::in_stale(&stale, &r.path)) {
-                continue;
-            }
             if let Some(change) = delta(before, after)? {
                 out.push(change);
             }
@@ -811,28 +686,16 @@ pub fn changes(
     })
 }
 
-pub fn clear(path: &Path, control: &Control) -> Result<()> {
-    control.check()?;
+pub fn clear(path: &Path) -> Result<()> {
     if !exists(path)? {
-        return control.seal();
+        return Ok(());
     }
     let db = Db::open(path, false)?;
-    control.stage(crate::tr!("清除索引與容量快照", "インデックスとスナップショットを削除中", "Clearing index and snapshots"));
-    db.controlled(true, control, || {
-        if has_stale(&db)? {
-            db.exec("UPDATE af_state SET stale=NULL")?;
-        }
+    db.transaction(true, || {
         db.exec("DELETE FROM af_marks; DELETE FROM af_versions; UPDATE af_state SET rev=0;")
     })?;
-    control.stage(crate::tr!("索引已清除，正在回收資料庫空間", "削除完了。データベース領域を解放中", "Index cleared. Reclaiming database space"));
-    if let Err(e) = db.exec("VACUUM") {
-        control.warnings.lock().unwrap().push(crate::tf!(
-            "未能回收資料庫空間。{e}",
-            "データベースの領域を解放できませんでした。{e}",
-            "Couldn’t reclaim database space. {e}"
-        ));
-    }
-    Ok(())
+    db.exec("VACUUM")
+        .map_err(|e| crate::tf!("已清除索引與快照，但未能回收資料庫空間：{e}", "インデックスとスナップショットは削除されましたが、データベースの領域を解放できません。{e}", "Index and snapshots cleared, but database space could not be reclaimed. {e}"))
 }
 
 pub(crate) mod features;

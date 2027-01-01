@@ -19,12 +19,10 @@ const IDOK: i32 = 1;
 extern "system" {
     fn LoadLibraryExW(name: *const u16, file: isize, flags: u32) -> isize;
     fn FreeLibrary(module: isize) -> i32;
-    fn GetUserDefaultUILanguage() -> u16;
 }
 
 #[link(name = "user32")]
 extern "system" {
-    fn SetProcessDPIAware() -> i32;
     fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
 }
 
@@ -34,19 +32,6 @@ extern "system" {
         owner: isize, operation: *const u16, file: *const u16,
         params: *const u16, directory: *const u16, show: i32,
     ) -> isize;
-}
-
-pub fn initialize() {
-    unsafe { SetProcessDPIAware() };
-}
-
-// The static launcher runs before the app can read a profile or load the CRT.
-pub fn tr<'a>(zh: &'a str, ja: &'a str, en: &'a str) -> &'a str {
-    match unsafe { GetUserDefaultUILanguage() } & 0x03ff {
-        0x04 => zh,
-        0x11 => ja,
-        _ => en,
-    }
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -82,17 +67,15 @@ pub fn ensure_runtime() -> bool {
     if runtime_available() {
         return true;
     }
-    let title = tr(
-        "AlderFlow 需要 Microsoft Visual C++ 執行階段",
-        "AlderFlow に必要な Microsoft Visual C++ ランタイム",
-        "AlderFlow requires the Microsoft Visual C++ runtime",
+    let title = "AlderFlow　需要 Microsoft Visual C++ 執行階段";
+    let message = format!(
+        "Windows 找不到或無法載入 VCRUNTIME140.dll。\n\n\
+         請下載並安裝 Microsoft Visual C++ Redistributable（x64）。\n\
+         如果已安裝，請在安裝程式中選擇「修復」。\n\n\
+         要在瀏覽器開啟微軟官方下載連結嗎？\n{VC_REDIST}\n\n\
+         下載後請自行開啟安裝程式。AlderFlow 不會自動安裝。"
     );
-    let message = tr(
-        "Windows 找不到或無法載入 VCRUNTIME140.dll。\n\n請下載並安裝或修復 Microsoft Visual C++ Redistributable（x64）。下載後請自行執行安裝程式。\n\n要開啟微軟官方下載連結嗎？",
-        "VCRUNTIME140.dll が見つからないか、読み込めません。\n\nMicrosoft Visual C++ 再頒布可能パッケージ (x64) をダウンロードし、インストーラーを実行してインストールまたは修復してください。\n\nMicrosoft の公式ダウンロードリンクを開きますか？",
-        "Windows could not find or load VCRUNTIME140.dll.\n\nDownload the Microsoft Visual C++ Redistributable (x64), then run the installer to install or repair it.\n\nOpen the official Microsoft download link?",
-    );
-    if dialog(title, &format!("{message}\n{VC_REDIST}"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+    if dialog(title, &message, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
         return false;
     }
     let open = wide("open");
@@ -101,35 +84,20 @@ pub fn ensure_runtime() -> bool {
         ShellExecuteW(0, open.as_ptr(), url.as_ptr(), ptr::null(), ptr::null(), 1)
     };
     let mut status = if result <= 32 {
-        tr(
-            "無法開啟瀏覽器，請手動前往微軟官方下載連結。",
-            "ブラウザーを開けませんでした。次の Microsoft 公式リンクをブラウザーで開いてください。",
-            "Could not open a browser. Visit this Microsoft download link manually.",
-        )
+        format!("無法開啟瀏覽器，請手動前往微軟官方下載連結。\n{VC_REDIST}")
     } else {
-        tr(
-            "請開啟已下載的 vc_redist.x64.exe，依照畫面指示完成安裝或修復。",
-            "ダウンロードした vc_redist.x64.exe を実行し、インストールまたは修復してください。",
-            "Run the downloaded vc_redist.x64.exe and follow the steps to install or repair the runtime.",
-        )
+        "請開啟已下載的 vc_redist.x64.exe，依照畫面指示完成安裝或修復。".to_owned()
     };
-    let retry = tr(
-        "完成後按「重試」繼續。若 Windows 要求重新開機，請按「取消」，重新開機後再執行。",
-        "完了したら「再試行」を選んでください。再起動が必要な場合は「キャンセル」を選び、再起動後にもう一度実行してください。",
-        "Select Retry when done. If Windows needs to restart, select Cancel and try again after restarting.",
-    );
     loop {
-        let message = format!("{status}\n{VC_REDIST}\n\n{retry}");
+        let message = format!("{status}\n\n完成後按「重試」繼續。若 Windows 要求重新開機，請按「取消」，重新開機後再執行。");
         if dialog(title, &message, MB_RETRYCANCEL | MB_ICONINFORMATION) != IDRETRY {
             return false;
         }
         if runtime_available() {
             return true;
         }
-        status = tr(
-            "仍無法載入 VCRUNTIME140.dll，請確認已完成 x64 版本的安裝或修復。",
-            "VCRUNTIME140.dll をまだ読み込めません。x64 版のインストールまたは修復を完了してください。",
-            "VCRUNTIME140.dll still cannot be loaded. Make sure you installed or repaired the x64 version.",
+        status = format!(
+            "仍無法載入 VCRUNTIME140.dll，請確認已完成 x64 版本的安裝或修復。\n{VC_REDIST}"
         );
     }
 }

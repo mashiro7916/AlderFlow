@@ -6,8 +6,7 @@ use std::sync::{Arc, atomic::Ordering};
 fn action(id: impl Into<ElementId>, text: &'static str) -> Stateful<Div> {
     line()
         .id(id)
-        .keyboard_button()
-        .h(px(32.))
+        .h(px(30.))
         .px_3()
         .justify_center()
         .flex_shrink_0()
@@ -96,24 +95,6 @@ fn meter(fraction: f32) -> Div {
 }
 
 impl Browser {
-    pub(super) fn task_message(&self) -> Option<String> {
-        let job = self.jobs.files.front()?;
-        let p = &job.progress;
-        let (done, total) = p.progress();
-        let state = if p.cancelled() {
-            crate::tr!("取消中", "キャンセル中", "Canceling").to_owned()
-        } else if !p.started() {
-            crate::tr!("排隊中", "待機中", "Queued").to_owned()
-        } else if p.paused() {
-            crate::tr!("暫停中", "一時停止中", "Paused").to_owned()
-        } else if total != 0 {
-            format!("{}%", (u64::from(done) * 100 / u64::from(total)).min(100))
-        } else {
-            crate::tr!("處理中", "処理中", "Running").to_owned()
-        };
-        Some(format!("{state}  ·  {}", job.label))
-    }
-
     fn job_count(&self) -> usize {
         self.jobs.files.len()
             + usize::from(self.space.task.is_some())
@@ -123,10 +104,6 @@ impl Browser {
 
     pub(super) fn jobs_button(&self, cx: &Cx) -> Stateful<Div> {
         let count = self.job_count();
-        let progress = self.jobs.files.front().and_then(|job| {
-            let (done, total) = job.progress.progress();
-            (job.progress.started() && total > 0).then(|| format!("{}%", (100 * u64::from(done) / u64::from(total)).min(100)))
-        });
         let color = if count > 0 || self.jobs_open {
             TEAL
         } else {
@@ -152,7 +129,7 @@ impl Browser {
                 d.child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(if let Some(value) = progress { value } else if count > 99 {
+                        .child(if count > 99 {
                             "99+".to_owned()
                         } else {
                             count.to_string()
@@ -237,7 +214,7 @@ impl Browser {
                 row =
                     row.child(detail("job-path", path.display().to_string()).text_ellipsis_start());
             }
-            if !stopping && c.can_interrupt() {
+            if !stopping {
                 let pause = Arc::clone(c);
                 let stop = Arc::clone(c);
                 row = row.child(
@@ -349,9 +326,6 @@ impl Browser {
                     TEAL
                 },
             ));
-            for path in &file.paths {
-                row = row.child(detail(if path == &file.paths[0] { "file-path" } else { "file-dest" }, path.clone()));
-            }
             if !queued && total > 0 {
                 row = row.child(meter(done as f32 / total as f32));
             }
@@ -452,23 +426,6 @@ impl Browser {
                             .when(!notice.failed, |d| d.truncate())
                             .child(notice.message.clone()),
                     );
-                for (i, path) in notice.paths.iter().enumerate() {
-                    row = row.child(detail(if i == 0 { "result-path" } else { "result-dest" }, path.clone()));
-                }
-                if let Some(id) = notice.record
-                    && self.pending == 0 && self.timeline_ready
-                    && self.timeline.iter().any(|r| r.id == id && r.counts.eligible > 0 && r.counts.issues == 0)
-                {
-                    row = row.child(line().justify_end().child(
-                        action(("undo-job", key), crate::tr!("復原", "元に戻す", "Undo"))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                if this.pending == 0 && this.timeline.iter().any(|r| r.id == id
-                                    && r.counts.eligible > 0 && r.counts.issues == 0) {
-                                    this.prompt(Modal::Timeline { selected: Some(id), confirm: true }, w, cx);
-                                }
-                            })),
-                    ));
-                }
                 if let Some(retry) = notice.retry.as_ref() {
                     let label = if matches!(retry, Retry::Plan(_)) {
                         crate::tr!("重新檢視", "再表示", "View again")
@@ -525,7 +482,6 @@ impl Browser {
                     .child(
                         line()
                             .id("jobs-close")
-                            .keyboard_button()
                             .size(px(32.))
                             .tooltip(tip(crate::tr!("關閉背景工作面板", "タスクパネルを閉じる", "Close tasks panel")))
                             .justify_center()
