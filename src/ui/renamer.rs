@@ -100,6 +100,7 @@ impl Browser {
         }
         let existing = tab
             .entries
+            .all()
             .iter()
             .map(|e| e.path.to_string_lossy().to_lowercase())
             .collect();

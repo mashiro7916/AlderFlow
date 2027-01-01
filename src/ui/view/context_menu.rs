@@ -10,12 +10,13 @@ impl Browser {
             &[&[FolderTree]]
         } else if self.more_open {
             &[
-                &[Hidden, Pin, Swap, OtherHere],
+                &[Flat, Hidden, Pin, Swap, OtherHere],
+                &[Workspaces, BrowseTags],
                 &[FullPath, Compress, Extract, QueryLocks],
                 &[Explorer],
             ]
         } else if in_archive && self.tab().selected.is_empty() {
-            &[&[FolderTree, Extract], &[SelectAll, Reload]]
+            &[&[FolderTree, Extract], &[Search, SelectAll, Reload]]
         } else if in_archive {
             &[
                 &[Open, FolderTree, NewFromSelection, Preview],
@@ -25,13 +26,13 @@ impl Browser {
         } else if self.tab().selected.is_empty() {
             &[
                 &[New, Paste, ShowBasket],
-                &[FolderTree, Search, SelectAll, Pin, OtherHere],
+                &[FolderTree, Flat, Search, SelectAll, Pin, OtherHere],
                 &[Reload, Explorer],
             ]
         } else {
             &[
-                &[Open, FolderTree, NewFromSelection, Parent, Preview],
-                &[Cut, Copy, FullPath, ToggleFrequent, Collect, ToOther, MoveOther],
+                &[Open, FolderTree, FlatFolder, NewFromSelection, Parent, Preview],
+                &[Cut, Copy, CopyTree, FullPath, ToggleFrequent, EditTags, Collect, ToOther, MoveOther],
                 &[Compress, Extract, QueryLocks],
                 &[Rename, Delete, Properties],
             ]
@@ -39,7 +40,8 @@ impl Browser {
         let visible = |c: &Cmd| match c {
             FolderTree => context.is_some_and(|menu| menu.folder.is_some()),
             Swap | OtherHere | ToOther | MoveOther => !self.single,
-            ToggleFrequent | Extract | QueryLocks | NewFromSelection => self.can(*c),
+            Flat => !in_archive,
+            CopyTree | EditTags | BrowseTags | FlatFolder | ToggleFrequent | Extract | QueryLocks | NewFromSelection => self.can(*c),
             _ => true,
         };
         let groups: Vec<Vec<_>> = groups
@@ -109,6 +111,8 @@ impl Browser {
                     ui_label!("全部解壓縮至…", "すべて展開…", "Extract all to…")
                 } else if cmd == Pin && self.pins.contains(&self.tab().path) {
                     ui_label!("移除收藏", "お気に入りから削除", "Remove from favorites")
+                } else if cmd == Flat && self.tab().flat {
+                    ui_label!("結束平面檢視", "フラット表示を終了", "Exit flat view")
                 } else if cmd == ToggleFrequent && self.selection_is_frequent() {
                     ui_label!("從常用移除", "よく使うファイルから削除", "Remove from Frequent")
                 } else if cmd == Rename && self.tab().selected.len() > 1 {

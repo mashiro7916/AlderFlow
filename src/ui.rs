@@ -1,6 +1,7 @@
 //! Window composition and shared state for the two file panes.
 mod input;
 mod preferences;
+mod quick_filter;
 mod theme;
 
 use preferences::{NewTabFolder, NewTabSort, NewTabView, Preferences, SettingsPage, SettingsState};
@@ -44,6 +45,8 @@ mod renamer;
 use renamer::BatchPanel;
 mod commands;
 mod frequent;
+mod tags;
+mod workspaces;
 mod integration_ui;
 mod marquee;
 mod smart_paste;
@@ -93,6 +96,8 @@ enum Modal {
     FolderTree(Entity<view::folder_tree::FolderTree>),
     Settings,
     Frequent(Arc<frequent::Ranking>),
+    Workspaces,
+    Tags(tags::Panel),
     Locks,
     Extract(Extraction),
     ClearHistory,
@@ -106,7 +111,6 @@ enum Modal {
     },
     Zip(Vec<PathBuf>, PathBuf),
     Address(usize),
-    Search(usize),
     Rename(PathBuf),
     Create(PathBuf),
     Recycle(Vec<PathBuf>),
@@ -130,6 +134,12 @@ enum Cmd {
     Undo,
     Collect,
     ToggleFrequent,
+    Workspaces,
+    BrowseTags,
+    EditTags,
+    Flat,
+    FlatFolder,
+    CopyTree,
     ShowBasket,
     Back,
     Forward,
@@ -164,6 +174,7 @@ enum Cmd {
 }
 // Route single and batch changes through the same serial worker.
 pub(crate) enum Work {
+    CopyTree { paths: Vec<PathBuf>, root: PathBuf, dest: PathBuf },
     Extract(Extraction),
     ClearHistory,
     Undo(u64),
@@ -200,10 +211,14 @@ struct Browser {
     hidden: bool,
     pins: Vec<PathBuf>,
     frequent_files: frequent::SavedFiles,
+    tags: tags::Tags,
+    workspaces: workspaces::WorkspaceState,
     places: Places,
     drives: Places,
     focus: FocusHandle,
     input: Entity<Input>,
+    filter_inputs: [Entity<Input>; 2],
+    filter_owners: [u64; 2],
     dialog: Option<Modal>,
     detail: Option<Preview>,
     problem: String,
@@ -316,10 +331,14 @@ impl Browser {
             hidden: s.hidden,
             pins: s.pinned_paths(),
             frequent_files: s.frequent_files(),
+            tags: tags::Tags::load(s.prefs.tags_enabled),
+            workspaces: Default::default(),
             places,
             drives: vec![],
             focus,
             input,
+            filter_inputs: Self::new_filter_inputs(win, cx),
+            filter_owners: [0; 2],
             dialog: None,
             detail: None,
             problem: String::new(),

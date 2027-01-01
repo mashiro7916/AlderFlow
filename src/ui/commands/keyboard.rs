@@ -85,6 +85,24 @@ impl Browser {
         let m = event.keystroke.modifiers;
         let p = self.active;
         use Cmd::*;
+        let editor = &self.filter_inputs[p];
+        if editor.focus_handle(cx).is_focused(w) {
+            // Let the native text service and AlderInput own editing shortcuts,
+            // including Delete, Ctrl+A, Backspace and IME candidate navigation.
+            if editor.read(cx).composing() {
+                return;
+            }
+            if !m.control && !m.shift && !m.alt && matches!(k.as_str(), "down" | "up") {
+                self.focus_filter_results(p, k == "up", w, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if !m.alt && (k == "tab" || k == "f5" || (m.control && matches!(k.as_str(), "f" | "l" | "w" | "t"))) {
+                self.activate(p, w, cx);
+            } else {
+                return;
+            }
+        }
         if m.control && m.shift && !m.alt {
             let mode = match k.as_str() {
                 "1" | "!" => Some(LayoutMode::ExtraLarge),
@@ -116,6 +134,7 @@ impl Browser {
             (true, false, false, "v") => Paste,
             (true, false, true, "c") => FullPath,
             (true, false, true, "n") => New,
+            (true, false, true, "l") => Flat,
             (true, false, false, "l") => Address,
             (true, false, false, "f") => Search,
             (true, false, false, "t") => Tab,
@@ -152,8 +171,10 @@ impl Browser {
                 return;
             }
             (false, false, _, "escape") => {
-                if !self.tab().query.is_empty() {
-                    self.act(ClearQuery, w, cx)
+                if self.tab().entries.filtering() {
+                    self.clear_quick_filter(p, w, cx);
+                } else if self.tab().flat && self.tab().selected.is_empty() {
+                    self.act(Flat, w, cx)
                 } else {
                     self.tab_mut().clear();
                     cx.notify()
@@ -171,6 +192,9 @@ impl Browser {
             }
             _ => return,
         };
+        // Handled keys must not also generate native text (notably Space).
+        // Printable keys take the unmatched path above and reach the IME.
+        cx.stop_propagation();
         if !event.is_held || matches!(command, Back | Forward | Up) {
             self.act(command, w, cx)
         }
@@ -236,7 +260,7 @@ impl Browser {
         let cols = mode.cols(pane);
         let height = f32::from(t.scroll.0.borrow().base_handle.bounds().size.height);
         let row_h = if mode == LayoutMode::Details {
-            if t.query.is_empty() { 34. } else { 50. }
+            if t.has_locations() { 50. } else { 34. }
         } else {
             mode.edge() + 53.
         };

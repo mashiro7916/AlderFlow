@@ -8,8 +8,16 @@ pub(super) struct Tab {
     pub(super) path: PathBuf,
     pub(super) back: Vec<PathBuf>,
     pub(super) forward: Vec<PathBuf>,
+    // The checkbox is a draft until Enter. The submitted term is independent
+    // of subsequent edits, so refreshes cannot start a new search while typing.
+    pub(super) include_subfolders: bool,
     pub(super) query: String,
-    pub(super) entries: Vec<Entry>,
+    pub(super) flat: bool,
+    pub(super) flat_count: usize,
+    pub(super) flat_skipped: usize,
+    pub(super) entries: quick_filter::Listing,
+    pub(super) facet_start: usize,
+    pub(super) filter_scroll: Option<UniformListScrollHandle>,
     pub(super) selected: BTreeSet<usize>,
     pub(super) cursor: Option<usize>,
     pub(super) anchor: Option<usize>,
@@ -35,8 +43,14 @@ impl Tab {
             path,
             back: vec![],
             forward: vec![],
+            include_subfolders: false,
             query: String::new(),
-            entries: vec![],
+            flat: false,
+            flat_count: 0,
+            flat_skipped: 0,
+            entries: Default::default(),
+            facet_start: 0,
+            filter_scroll: None,
             selected: BTreeSet::new(),
             cursor: None,
             anchor: None,
@@ -52,6 +66,9 @@ impl Tab {
             space: None,
         }
     }
+    pub(super) fn has_locations(&self) -> bool {
+        self.flat || self.searching_subfolders()
+    }
     pub(super) fn paths(&self) -> Vec<PathBuf> {
         self.selected
             .iter()
@@ -66,6 +83,14 @@ impl Tab {
         self.anchor = None;
     }
     pub(super) fn reset(&mut self) {
+        self.include_subfolders = false;
+        self.query.clear();
+        self.entries = Default::default();
+        self.filter_scroll = None;
+        self.facet_start = 0;
+        self.invalidate_rows();
+    }
+    pub(super) fn invalidate_rows(&mut self) {
         if self
             .archive
             .as_ref()
@@ -75,11 +100,16 @@ impl Tab {
         }
         self.clear();
         self.entries.clear();
+        self.flat_count = 0;
+        self.flat_skipped = 0;
+        self.media_folder = false;
         self.error = None;
         self.space = None;
         self.scroll = UniformListScrollHandle::new();
     }
     pub(super) fn reveal(&mut self, path: &Path, width: f32) -> bool {
+        // An external reveal must not lose its selection to a stale filter.
+        self.close_filter();
         let Some(index) = self.entries.iter().position(|entry| {
             entry.path.as_os_str().eq_ignore_ascii_case(path.as_os_str())
         }) else {
@@ -95,11 +125,11 @@ impl Tab {
     pub(super) fn replace(&mut self, entries: Vec<Entry>) {
         let keep: HashSet<_> = self.paths().into_iter().collect();
         let old_mode = self.mode();
-        self.media_folder = self.archive.is_none() && entries.iter().any(|e| media(e).is_some());
+        self.media_folder = !self.flat && self.archive.is_none() && entries.iter().any(|e| media(e).is_some());
         if self.mode() != old_mode {
             self.scroll = UniformListScrollHandle::new();
         }
-        self.entries = entries;
+        self.entries.replace(entries);
         self.selected = self
             .entries
             .iter()

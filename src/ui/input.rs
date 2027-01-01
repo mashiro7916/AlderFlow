@@ -124,6 +124,20 @@ impl Input {
         cx.notify();
     }
 
+    pub(super) fn composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
+    pub(super) fn sync_filter(&mut self, text: &str, placeholder: &'static str, changed_tab: bool, cx: &mut Context<Self>) {
+        if self.placeholder.as_ref() != placeholder {
+            self.placeholder = placeholder.into();
+            cx.notify();
+        }
+        if changed_tab || (self.marked_range.is_none() && self.content.as_ref() != text) {
+            self.set(text.to_owned(), cx);
+        }
+    }
+
     pub fn value(&self) -> String {
         self.content.to_string()
     }

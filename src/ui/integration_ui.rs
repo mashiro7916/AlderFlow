@@ -35,7 +35,7 @@ impl Browser {
         let available = self.can_route()
             && !self.space.visible
             && tab.archive.is_none()
-            && tab.query.is_empty()
+            && !tab.has_locations()
             && tab.error.is_none()
             && !(tab.busy && tab.path.ancestors().any(archive_ui::supported));
         self.shell.publish(available.then_some(tab.path.as_path()));
@@ -168,7 +168,7 @@ impl Browser {
             let pane = &self.panels[p];
             for idx in std::iter::once(pane.at).chain(0..pane.tabs.len()) {
                 let t = &pane.tabs[idx];
-                if t.archive.is_none() && t.query.is_empty() && same_folder(&t.path, path) {
+                if t.archive.is_none() && !t.has_locations() && same_folder(&t.path, path) {
                     return Some((p, idx));
                 }
             }

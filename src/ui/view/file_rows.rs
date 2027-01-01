@@ -1,6 +1,14 @@
 use super::*;
 
 impl Browser {
+    pub(super) fn file_badges(&self, t: &Tab, e: &Entry) -> Vec<(u32, String)> {
+        if self.prefs.tags_enabled && t.archive.is_none() {
+            self.tags.badges(&e.path)
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn row(
         &self,
         p: usize,
@@ -32,9 +40,10 @@ impl Browser {
                 .text_color(rgb(MUTED))
                 .child(s)
         };
+        let badges = self.file_badges(t, e);
         let mut row = line()
             .id(("entry", i))
-            .h(px(if t.query.is_empty() { 34. } else { 50. }))
+            .h(px(if t.has_locations() { 50. } else { 34. }))
             .w_full()
             .pr(px(11.))
             .pl(px(13.))
@@ -46,7 +55,7 @@ impl Browser {
             .cursor_default()
             .when(!selected, |d| d.hover(|d| d.bg(rgb(SOFT))))
             .when(e.hidden, |d| d.opacity(0.68))
-            .tooltip(tip(e.path.to_string_lossy()))
+            .tooltip(tip(file_rows::tag_tooltip(e.path.display().to_string(), &badges)))
             .child(
                 line()
                     .min_w_0()
@@ -77,19 +86,13 @@ impl Browser {
                                     .text_color(rgb(if active && selected { TEAL } else { INK }))
                                     .child(e.name.clone()),
                             )
-                            .when(!t.query.is_empty(), |d| {
-                                d.child(
-                                    minor(
-                                        e.path
-                                            .parent()
-                                            .unwrap_or(Path::new(""))
-                                            .to_string_lossy()
-                                            .into_owned(),
-                                    )
-                                    .text_ellipsis_start(),
-                                )
+                            .when(t.has_locations(), |d| {
+                                d.child(minor(file_rows::parent_label(t, e)).text_ellipsis_start())
                             }),
-                    ),
+                    )
+                    .when(!badges.is_empty(), |d| {
+                        d.child(file_rows::marks(&badges, width >= 650.))
+                    }),
             );
         if width >= 665. {
             row = row.child(cell(e.kind.clone(), 95.))
@@ -129,9 +132,20 @@ impl Browser {
         } else {
             DragFiles(Arc::new(vec![(e.path.clone(), e.dir)]))
         };
+        // A background flat listing can finish sorting between paint and click.
+        let tab_id = t.id;
+        let clicked = e.path.clone();
+        let current = move |this: &Browser| {
+            let tab = this.panels[p].tab();
+            tab.id == tab_id && tab.entries.get(i).is_some_and(|row| row.path == clicked)
+        };
+        let right_target = current.clone();
         let row = row
             .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
                 cx.stop_propagation();
+                if !current(this) {
+                    return;
+                }
                 this.activate(p, w, cx);
                 let m = event.modifiers();
                 if event.click_count() == 2 {
@@ -144,6 +158,9 @@ impl Browser {
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
+                    if !right_target(this) {
+                        return;
+                    }
                     this.activate(p, w, cx);
                     if !this.tab().selected.contains(&i) {
                         this.select(p, i, false, false)
@@ -170,4 +187,37 @@ impl Browser {
         }
         row.on_drag(drag, |files, _, _, cx| cx.new(|_| files.clone()))
     }
+}
+
+pub(super) fn parent_label(tab: &Tab, entry: &Entry) -> String {
+    let parent = entry.path.parent().unwrap_or(Path::new(""));
+    if tab.flat && let Ok(path) = parent.strip_prefix(&tab.path) {
+        if path.as_os_str().is_empty() {
+            return crate::tr!("目前資料夾", "現在のフォルダー", "Current folder").into();
+        }
+        return path.display().to_string();
+    }
+    parent.display().to_string()
+}
+
+pub(super) fn tag_tooltip(mut text: String, badges: &[(u32, String)]) -> String {
+    if !badges.is_empty() {
+        text.push('\n');
+        text.push_str(&badges.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>().join("  ·  "));
+    }
+    text
+}
+
+// Keep the name column readable even when many tags are assigned.
+pub(super) fn marks(badges: &[(u32, String)], show_name: bool) -> Div {
+    let shown = if show_name { 1 } else { 3 };
+    let mut strip = line().gap_1().flex_shrink_0();
+    for (color, label) in badges.iter().take(shown) {
+        strip = strip.child(div().size(px(9.)).rounded_full().bg(rgb(*color)))
+            .when(show_name, |d| d.child(minor(label.clone()).max_w(px(82.))));
+    }
+    if badges.len() > shown {
+        strip = strip.child(minor(format!("+{}", badges.len() - shown)));
+    }
+    strip
 }

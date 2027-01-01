@@ -7,11 +7,13 @@ impl Browser {
         let (mut glyph, (button_id, name), key) = desc(c);
         let t = self.panels[p].tab();
         let pinned = c == Cmd::Pin && self.pins.contains(&t.path);
-        let is_on = c == Cmd::Split && !self.single || c == Cmd::Hidden && self.hidden;
+        let is_on = (c == Cmd::Split && !self.single)
+            || (c == Cmd::Hidden && self.hidden)
+            || (c == Cmd::Search && t.entries.filtering());
         let enabled = match c {
-            Cmd::Search => t.archive.is_none(),
-            Cmd::Up => t.path.parent().is_some() || !t.query.is_empty(),
-            Cmd::Back => !t.back.is_empty() || !t.query.is_empty(),
+            Cmd::Search => t.entries.filtering() || t.error.is_none(),
+            Cmd::Up => t.path.parent().is_some() || t.searching_subfolders(),
+            Cmd::Back => !t.back.is_empty() || t.has_locations(),
             Cmd::Forward => !t.forward.is_empty(),
             _ => self.can(c),
         };

@@ -288,7 +288,7 @@ impl Browser {
         let new_cols = mode.cols(width);
         let base = tab.scroll.0.borrow().base_handle.clone();
         let old_row = if previous == LayoutMode::Details {
-            if tab.query.is_empty() { 34. } else { 50. }
+            if tab.has_locations() { 50. } else { 34. }
         } else {
             previous.edge() + 53.
         };

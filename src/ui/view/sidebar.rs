@@ -121,6 +121,27 @@ impl Browser {
             });
         self.file_target(link, self.active, &drop_path, Place::Sidebar, false, cx)
     }
+    fn library_link(&self, command: Cmd, help: &'static str, cx: &Cx) -> Stateful<Div> {
+        let (glyph, (id, label), _) = desc(command);
+        line()
+            .id(id)
+            .h(px(32.))
+            .w_full()
+            .flex_shrink_0()
+            .rounded_md()
+            .pl(px(12.))
+            .pr_2()
+            .gap(px(10.))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .text_color(rgb(INK))
+            .hover(|d| d.bg(rgb(HOVER)))
+            .tooltip(tip(help))
+            .child(icon(glyph, MUTED, 16.))
+            .child(div().min_w_0().flex_1().truncate().child(label))
+            .on_click(cx.listener(move |this, _, w, cx| this.act(command, w, cx)))
+    }
+
     pub(super) fn sidebar(&self, width: f32, cx: &Cx) -> Stateful<Div> {
         let section = |name: &'static str| {
             line()
@@ -162,7 +183,17 @@ impl Browser {
         }
         places = places
             .child(section(crate::tr!("快速存取", "クイックアクセス", "Quick access")))
+            .child(self.library_link(Cmd::Workspaces, crate::tr!(
+                "儲存或切換分頁、雙欄、資料夾樹和暫存籃",
+                "タブ、ペイン、フォルダーツリー、バスケットを保存・切り替え",
+                "Save or switch tabs, panes, the folder tree and basket"
+            ), cx))
             .child(self.frequent_link(cx))
+            .when(self.prefs.tags_enabled, |d| d.child(self.library_link(Cmd::BrowseTags, crate::tr!(
+                "管理標籤，查看不同位置的已標記項目",
+                "タグを管理して、場所をまたいで項目を表示",
+                "Manage tags and browse tagged items across folders"
+            ), cx)))
             .children(self.places.iter().enumerate().map(|(i, (name, path))| {
                 self.side_link(
                     format!("place-{i}"),

@@ -74,8 +74,10 @@ impl Browser {
         }
         for (i, t) in pane.tabs.iter().enumerate().skip(first).take(slots) {
             let active = i == pane.at;
-            let (glyph, color) = if !t.query.is_empty() {
+            let (glyph, color) = if t.entries.constrained() || !t.query.is_empty() {
                 ("\u{e721}", TEAL)
+            } else if t.flat {
+                ("\u{e8fd}", TEAL)
             } else if t.archive.is_some() {
                 ("\u{f012}", GOLD)
             } else {
@@ -137,7 +139,7 @@ impl Browser {
                             })),
                     )
                 });
-            let blocked = t.archive.is_some() || t.busy || t.error.is_some();
+            let blocked = t.flat || t.archive.is_some() || t.busy || t.error.is_some();
             bar = bar.child(self.file_target(tab, p, &t.path, Place::Tab(t.id), blocked, cx));
         }
         if later {
@@ -236,7 +238,7 @@ impl Browser {
                         let t = this.tab_mut();
                         t.desc = if t.sort == i { !t.desc } else { i == 2 };
                         t.sort = i;
-                        this.load(p, cx)
+                        this.sort_listing(p, cx)
                     })),
             )
         }
@@ -289,29 +291,70 @@ impl Browser {
         if let Some(index) = &t.archive {
             pane = pane.child(self.archive_bar(p, index, cx));
         }
-        if !t.query.is_empty() {
-            let q = if total == 10000 {
-                crate::tr!("已達 10,000 筆上限", "上限の 10,000 件に到達", "10,000 result limit reached")
+        if t.flat {
+            let skipped = t.flat_skipped;
+            let label = crate::tr!("平面檢視", "フラット表示", "Flat view");
+            let caption = if skipped > 0 {
+                crate::tf!("已略過 {skipped} 項", "{skipped} 件をスキップ", "{skipped} skipped")
             } else {
-                crate::tr!("含子資料夾", "サブフォルダーを含む", "Including subfolders")
+                crate::tr!("含子資料夾中的檔案", "サブフォルダー内のファイルを含む", "Files in all subfolders").to_owned()
             };
+            let exit = crate::tr!("結束平面檢視", "フラット表示を終了", "Exit flat view");
             pane = pane.child(
                 line()
-                    .px_3()
+                    .id(("flat-summary", p))
+                    .px_2()
                     .h(px(34.))
                     .flex_shrink_0()
                     .bg(rgb(MINT))
+                    .text_color(rgb(TEAL))
                     .gap_2()
-                    .child(icon("\u{e721}", TEAL, 14.))
+                    .tooltip(tip(format!("{label}  ·  {caption}\n{}", t.path.display())))
+                    .child(icon("\u{e8fd}", TEAL, 14.))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(label))
+                    .child(minor(caption).flex_1().min_w_0()
+                        .when(skipped > 0, |d| d.text_color(rgb(RED))))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.))
-                            .child(format!("{}   ·   {q}", t.query)),
-                    )
-                    .child(self.button(p, Cmd::ClearQuery, false, cx)),
+                        line()
+                            .id(("exit-flat", p))
+                            .h(px(26.))
+                            .px_2()
+                            .gap_1()
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .rounded_md()
+                            .hover(|d| d.bg(rgb(PAPER)))
+                            .tooltip(tip(format!("{exit}   Ctrl+Shift+L")))
+                            .child(icon("\u{e8b7}", TEAL, 14.))
+                            .when(width >= 455., |d| d.child(div().text_size(px(12.)).child(exit)))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.activate(p, w, cx);
+                                this.act(Cmd::Flat, w, cx);
+                            })),
+                    ),
+            );
+        }
+        if t.entries.filtering() {
+            pane = pane.child(self.quick_filter_bar(p, width, cx));
+        }
+        // Capture committed text and IME composition on the file surface with
+        // the very same native editor as the visible bar. A key code is not text.
+        if p == self.active && self.focus.is_focused(w) && t.error.is_none()
+            && self.dialog.is_none() && self.rename_panel.is_none() && self.menu.is_none()
+            && self.crumb_menu.is_none() && !self.more_open && !self.jobs_open
+            && self.marquee.is_none() && !cx.has_active_drag()
+        {
+            let editor = self.filter_inputs[p].clone();
+            let focus = self.focus.clone();
+            pane = pane.child(
+                canvas(|_, _, _| (), move |bounds, _, win, app| {
+                    win.handle_input(&focus, ElementInputHandler::new(bounds, editor), app);
+                })
+                .absolute()
+                .left(px(12.))
+                .top(px(TAB_STRIP_H + NAV_H))
+                .w(px(140.))
+                .h(px(28.)),
             );
         }
         pane = pane.child(self.headers(p, width, cx));
@@ -354,7 +397,7 @@ impl Browser {
                     });
                 }),
             );
-        let blocked = t.archive.is_some() || t.busy || t.error.is_some();
+        let blocked = t.flat || t.archive.is_some() || t.busy || t.error.is_some();
         content = self.file_target(content, p, &t.path, Place::Pane, blocked, cx);
         if total == 0 {
             let (glyph, message, note, action) = if t.busy {
@@ -366,17 +409,19 @@ impl Browser {
                     Some(err.clone()),
                     Some(Cmd::Reload),
                 )
-            } else if !t.query.is_empty() {
+            } else if t.entries.constrained() || !t.query.is_empty() {
                 (
                     "\u{e721}",
                     crate::tr!("找不到符合的項目", "一致する項目がありません", "No matching items"),
                     Some(crate::tr!(
-                        "試試較短的檔名或其他關鍵字",
-                        "短いファイル名や別のキーワードをお試しください",
-                        "Try a shorter file name or a different keyword"
+                        "試試其他檔名或副檔名，或按 Esc 結束搜尋。",
+                        "名前や拡張子を変更するか、Esc で検索を終了してください。",
+                        "Try another name or extension, or press Esc to close search."
                     ).into()),
-                    Some(Cmd::Search),
+                    Some(Cmd::ClearQuery),
                 )
+            } else if t.flat {
+                ("\u{e8fd}", crate::tr!("沒有可顯示的檔案", "表示できるファイルはありません", "No files to display"), None, None)
             } else if t.archive.is_some() {
                 ("\u{f012}", crate::tr!("這裡沒有檔案", "ここにファイルはありません", "No files here"), None, None)
             } else {
@@ -416,7 +461,6 @@ impl Browser {
                 let (symbol, (_, title), key) = desc(cmd);
                 let caption = match cmd {
                     Cmd::Reload => crate::tr!("重新讀取", "再読み込み", "Reload"),
-                    Cmd::Search => crate::tr!("修改搜尋", "検索条件を変更", "Edit search"),
                     _ => title,
                 };
                 state = state.child(
@@ -446,7 +490,7 @@ impl Browser {
             let mode = t.mode();
             let cols = mode.cols(width);
             let list = uniform_list(
-                format!("items-{}-{mode:?}-{cols}", t.id),
+                format!("items-{}-{mode:?}-{cols}-{}-{}", t.id, t.has_locations(), t.entries.filtering()),
                 total.div_ceil(cols),
                 cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
                     this.gallery_rows(p, width, range, win, cx)
@@ -487,7 +531,10 @@ impl Browser {
         if let Some(rect) = self.marquee_box(p) {
             content = content.child(rect);
         }
-        let stats = if t.busy {
+        let stats = if t.busy && t.flat {
+            let n = t.flat_count;
+            crate::tf!("讀取中 · {n} 個檔案", "読み込み中 · {n} ファイル", "Loading · {n} files")
+        } else if t.busy {
             crate::tr!("讀取中…", "読み込み中…", "Loading…").into()
         } else if t.error.is_some() {
             crate::tr!("無法讀取", "読み込み失敗", "Can’t read").into()
