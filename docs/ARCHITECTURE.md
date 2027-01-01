@@ -1,6 +1,6 @@
 # AlderFlow architecture
 
-[繁體中文](../README.md) · [English](../README.en.md) · [日本語](../README.ja.md)
+[繁體中文](../README.zh-TW.md) · [English](../README.md) · [日本語](../README.ja.md)
 
 AlderFlow is a Windows x64 desktop application. A Rust executable hosts the GPUI interface, routes Windows requests and coordinates background work. The installer, portable launcher and optional Explorer extension have separate entry points. The same core executable runs in each distribution.
 
@@ -127,7 +127,7 @@ Configured index locations can differ from the default. A custom location is an 
 
 ## Build and release pipeline
 
-The [build instructions](../README.en.md#build-from-source) target Windows x64 MSVC. [build.rs](../build.rs) generates the icon, builds the [context menu package](../context-menu/build.ps1) and prepares the settings bridge. [package.ps1](../distribution/package.ps1) compiles the launcher, [installer](../distribution/Setup.cs), [wizard](../distribution/Wizard.cs) and uninstaller.
+The [build instructions](../README.md#build-from-source) target Windows x64 MSVC. [build.rs](../build.rs) generates the icon, builds the [context menu package](../context-menu/build.ps1) and prepares the settings bridge. [package.ps1](../distribution/package.ps1) compiles the launcher, [installer](../distribution/Setup.cs), [wizard](../distribution/Wizard.cs) and uninstaller.
 
 | Published asset | Contents or role |
 | --- | --- |

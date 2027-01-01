@@ -41,31 +41,66 @@ internal sealed class Wizard : Form
     // --setup-apply: reserved (0), folders, drives, context, hotkey, startup, redirect, select.
     internal const string Independent = "00000001";
     private static readonly string[] Codes = { Independent, "00011101", "01111111" };
-    private static readonly string[] Names = { "獨立使用", "加強整合", "完整整合", "自訂設定" };
-    private static readonly string[] Steps = { "安裝位置與捷徑", "選擇 Windows 整合模式", "確認整合選項" };
+    // Resolve translated fields only after the installer has selected its language.
+    static Wizard() { }
+
+    private static readonly string UiFont = Setup.L("Microsoft JhengHei UI", "Yu Gothic UI", "Segoe UI");
+    private static readonly string[] Names = {
+        Setup.L("獨立使用", "単独で使用", "Standalone"),
+        Setup.L("加強整合", "拡張連携", "Enhanced"),
+        Setup.L("完整整合", "完全連携", "Full integration"),
+        Setup.L("自訂設定", "カスタム", "Custom")
+    };
+    private static readonly string[] Steps = {
+        Setup.L("安裝位置與捷徑", "インストール先とショートカット", "Location and shortcuts"),
+        Setup.L("選擇 Windows 整合模式", "Windows 連携モードの選択", "Choose Windows integration"),
+        Setup.L("確認整合選項", "連携オプションの確認", "Review integration options")
+    };
     private static readonly string[] Overview = {
-        "自行開啟 AlderFlow。資料夾、磁碟機和 Win + E 仍由 Windows 處理，不新增右鍵選單或登入常駐。",
-        "用右鍵選單或 Win + E 開啟 AlderFlow，登入後常駐系統匣。按兩下資料夾或磁碟機仍會開啟檔案總管。",
-        "包含加強整合。按兩下資料夾或磁碟機也會開啟 AlderFlow，並嘗試接手新開的檔案總管視窗。",
-        "逐項選擇要啟用的功能。第一次選擇時會沿用剛才的模式。"
+        Setup.L("自行開啟 AlderFlow。資料夾、磁碟機和 Win + E 仍由 Windows 處理，不新增右鍵選單或登入常駐。",
+                "AlderFlow を手動で起動します。フォルダー、ドライブ、Win + E の動作は変わりません。右クリックメニューへの追加やログイン時の自動起動は行いません。",
+                "Start AlderFlow manually. Windows still handles folders, drives and Win + E. No context menu entry or automatic startup at sign-in."),
+        Setup.L("用右鍵選單或 Win + E 開啟 AlderFlow，登入後常駐系統匣。按兩下資料夾或磁碟機仍會開啟檔案總管。",
+                "右クリックメニューや Win + E で AlderFlow を開けます。ログインすると通知領域に常駐します。フォルダーやドライブをダブルクリックすると、引き続きエクスプローラーが開きます。",
+                "Use the context menu or Win + E to open AlderFlow. It starts in the system tray at sign-in. Double-clicking folders or drives still opens File Explorer."),
+        Setup.L("包含加強整合。按兩下資料夾或磁碟機也會開啟 AlderFlow，並嘗試接手新開的檔案總管視窗。",
+                "拡張連携に加え、フォルダーやドライブのダブルクリックでも AlderFlow が開きます。新しいエクスプローラーのウィンドウも、可能な場合は AlderFlow に引き継ぎます。",
+                "Includes Enhanced mode. Double-clicking folders or drives opens AlderFlow, which also tries to redirect new File Explorer windows."),
+        Setup.L("逐項選擇要啟用的功能。第一次選擇時會沿用剛才的模式。",
+                "機能ごとに設定します。初めて選ぶときは、直前のモードの設定を引き継ぎます。",
+                "Choose each feature individually. The first time you select Custom, it starts with the settings from the previous mode.")
     };
     private static readonly string[] Titles = {
-        "用 AlderFlow 開啟資料夾",
-        "用 AlderFlow 開啟磁碟機",
-        "在右鍵選單加入「使用 AlderFlow 開啟」",
-        "按 Win + E 開啟 AlderFlow",
-        "登入 Windows 時在背景啟動",
-        "接手新開的檔案總管視窗",
-        "開啟檔案位置時自動選取檔案"
+        Setup.L("用 AlderFlow 開啟資料夾", "フォルダーを AlderFlow で開く", "Open folders in AlderFlow"),
+        Setup.L("用 AlderFlow 開啟磁碟機", "ドライブを AlderFlow で開く", "Open drives in AlderFlow"),
+        Setup.L("在右鍵選單加入「使用 AlderFlow 開啟」", "右クリックメニューに「AlderFlow で開く」を追加", "Add “Open with AlderFlow” to the context menu"),
+        Setup.L("按 Win + E 開啟 AlderFlow", "Win + E で AlderFlow を開く", "Open AlderFlow with Win + E"),
+        Setup.L("登入 Windows 時在背景啟動", "Windows へのログイン時にバックグラウンドで起動", "Start in the background when you sign in to Windows"),
+        Setup.L("接手新開的檔案總管視窗", "新しいエクスプローラーのウィンドウを引き継ぐ", "Redirect new File Explorer windows"),
+        Setup.L("開啟檔案位置時自動選取檔案", "ファイルの場所を開くときにそのファイルを選択", "Select the file when opening its location")
     };
     private static readonly string[] Details = {
-        "在桌面或檔案總管按兩下一般資料夾時，由 AlderFlow 開啟。",
-        "在「本機」按兩下磁碟機時，直接瀏覽該磁碟的根目錄。",
-        "按右鍵開啟資料夾或定位檔案。Windows 11 第一層選單需管理員核准，讓本機信任套件專用憑證。",
-        "這組快捷鍵只在 AlderFlow 執行時生效。從系統匣結束程式後，會恢復原本的行為。",
-        "登入後常駐系統匣，讓快捷鍵及視窗轉交立即可用，不會開啟主視窗。",
-        "例如從 Chrome 開啟下載位置。檔案總管可能短暫出現，若沿用舊視窗，可能無法轉交。",
-        "其他程式傳入檔案位置時，反白該檔案。關閉後只顯示所在資料夾。"
+        Setup.L("在桌面或檔案總管按兩下一般資料夾時，由 AlderFlow 開啟。",
+                "デスクトップやエクスプローラーで通常のフォルダーをダブルクリックすると、AlderFlow で開きます。",
+                "Double-click a regular folder on the desktop or in File Explorer to open it in AlderFlow."),
+        Setup.L("在「本機」按兩下磁碟機時，直接瀏覽該磁碟的根目錄。",
+                "「PC」でドライブをダブルクリックすると、ドライブのルートフォルダーが開きます。",
+                "Double-click a drive in This PC to open its root folder."),
+        Setup.L("按右鍵開啟資料夾或定位檔案。Windows 11 第一層選單需管理員核准，讓本機信任套件專用憑證。",
+                "右クリックでフォルダーやファイルの場所を開けます。Windows 11 の最上位メニューに表示するには、管理者がこの PC でパッケージ専用の証明書を信頼する必要があります。",
+                "Right-click to open a folder or locate a file. To show the command in the main Windows 11 menu, an administrator must approve trusting the package certificate on this PC."),
+        Setup.L("這組快捷鍵只在 AlderFlow 執行時生效。從系統匣結束程式後，會恢復原本的行為。",
+                "AlderFlow の実行中のみ有効です。通知領域から終了すると、元の動作に戻ります。",
+                "This shortcut applies only while AlderFlow is running. Quit from the system tray to restore the usual behavior."),
+        Setup.L("登入後常駐系統匣，讓快捷鍵及視窗轉交立即可用，不會開啟主視窗。",
+                "メインウィンドウを開かずに通知領域に常駐し、ショートカットキーとウィンドウの引き継ぎをすぐに使えるようにします。",
+                "AlderFlow starts in the system tray without opening its main window, so the shortcut and window redirection are ready to use."),
+        Setup.L("例如從 Chrome 開啟下載位置。檔案總管可能短暫出現，若沿用舊視窗，可能無法轉交。",
+                "たとえば Chrome からダウンロード先を開くときに使います。エクスプローラーが一瞬表示されたり、既存のウィンドウを使う場合に引き継げなかったりすることがあります。",
+                "For example, open a download location from Chrome. File Explorer may appear briefly. Redirection may fail if Windows reuses an existing window."),
+        Setup.L("其他程式傳入檔案位置時，反白該檔案。關閉後只顯示所在資料夾。",
+                "他のアプリからファイルの場所を開くと、そのファイルを選択します。オフの場合はフォルダーのみを開きます。",
+                "Highlight the file when another app opens its location. Turn this off to open only the containing folder.")
     };
 
     public string Destination { get { return location.Text.Trim(); } }
@@ -86,10 +121,11 @@ internal sealed class Wizard : Form
         updating = existing;
         AutoScaleMode = AutoScaleMode.None;
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-        Font = new Font("Microsoft JhengHei UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
+        Font = new Font(UiFont, 10F, FontStyle.Regular, GraphicsUnit.Point);
         BackColor = Color.White;
         ForeColor = Ink;
-        Text = existing ? "更新 AlderFlow" : "安裝 AlderFlow";
+        Text = existing ? Setup.L("更新 AlderFlow", "AlderFlow の更新", "Update AlderFlow")
+                        : Setup.L("安裝 AlderFlow", "AlderFlow のインストール", "Install AlderFlow");
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -97,25 +133,27 @@ internal sealed class Wizard : Form
         Icon appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (appIcon != null) Icon = appIcon;
         location = new TextBox {
-            Font = Font, Text = destination, ReadOnly = existing, AccessibleName = "安裝位置",
+            Font = Font, Text = destination, ReadOnly = existing, AccessibleName = Setup.L("安裝位置", "インストール先", "Installation folder"),
             BorderStyle = BorderStyle.FixedSingle, ForeColor = Ink, TabIndex = 0,
             BackColor = existing ? Soft : Color.White
         };
         if (!existing) {
-            browse = ActionButton("瀏覽…", false);
+            browse = ActionButton(Setup.L("瀏覽…", "参照…", "Browse…"), false);
             browse.TabIndex = 1;
             browse.Click += Browse;
         }
-        desktop = Option("建立桌面捷徑", desktopChecked, 2);
-        start = Option("加入開始功能表", startChecked, 3);
-        launch = Option((existing ? "更新" : "安裝") + "完成後開啟 AlderFlow", true, 4);
+        desktop = Option(Setup.L("建立桌面捷徑", "デスクトップにショートカットを作成", "Create a desktop shortcut"), desktopChecked, 2);
+        start = Option(Setup.L("加入開始功能表", "スタートメニューに追加", "Add to the Start menu"), startChecked, 3);
+        launch = Option(existing
+            ? Setup.L("更新完成後開啟 AlderFlow", "更新後に AlderFlow を起動", "Open AlderFlow after updating")
+            : Setup.L("安裝完成後開啟 AlderFlow", "インストール後に AlderFlow を起動", "Open AlderFlow after installation"), true, 4);
         pageTitle = Caption("", 15F, FontStyle.Bold, Ink);
         stepCount = Caption("", 10F, FontStyle.Bold, Accent);
         stageLabel = Caption("", 9.5F, FontStyle.Regular, Muted);
         activeMode = Caption("", 10F, FontStyle.Bold, Accent);
-        next = ActionButton("下一步", true);
-        previous = ActionButton("上一步", false);
-        cancel = ActionButton("取消", false);
+        next = ActionButton(NextText(0), true);
+        previous = ActionButton(Setup.L("上一步", "戻る", "Back"), false);
+        cancel = ActionButton(Setup.L("取消", "キャンセル", "Cancel"), false);
         cancel.DialogResult = DialogResult.Cancel;
         previous.Click += delegate { if (step > 0) ShowPage(step - 1); };
         next.Click += delegate {
@@ -167,6 +205,31 @@ internal sealed class Wizard : Form
         ResumeLayout(true);
     }
 
+    private static string StepText(int number)
+    {
+        return Setup.L("步驟 ", "ステップ ", "Step ") + number + " / 3";
+    }
+
+    private string NextText(int index)
+    {
+        if (index == 0) return Setup.L("下一步", "次へ", "Next");
+        if (index == 1) return Setup.L("確認選項", "設定の確認", "Review");
+        return updating ? Setup.L("更新", "更新", "Update") : Setup.L("安裝", "インストール", "Install");
+    }
+
+    private string FirstStage()
+    {
+        return updating ? Setup.L("更新現有版本", "既存のバージョンを更新", "Update current version")
+                        : Setup.L("僅安裝給目前帳戶", "現在のユーザーのみ", "For this user only");
+    }
+
+    private static string ModeText(int mode)
+    {
+        return Names[mode] + (mode == 3
+            ? Setup.L("　勾選要啟用的功能", "　使いたい機能を選択してください", " · Select the features you want to enable.")
+            : Setup.L("　修改選項後會切換為自訂設定", "　設定を変更するとカスタムに切り替わります", " · Changing an option switches to Custom."));
+    }
+
     private void ShowPage(int index)
     {
         step = index;
@@ -176,10 +239,10 @@ internal sealed class Wizard : Form
         }
         pages[step].AutoScrollPosition = Point.Empty;
         pageTitle.Text = Steps[step];
-        stepCount.Text = "步驟 " + (step + 1) + " / 3";
+        stepCount.Text = StepText(step + 1);
         previous.Visible = step > 0;
         cancel.Left = (step == 0 ? next.Left : previous.Left) - cancel.Width - Dp(8);
-        next.Text = step == 2 ? (updating ? "更新" : "安裝") : step == 1 ? "確認選項" : "下一步";
+        next.Text = NextText(step);
         SetSummary();
         if (Visible) {
             if (step == 0) location.Focus();
@@ -197,9 +260,8 @@ internal sealed class Wizard : Form
 
     private void SetSummary()
     {
-        stageLabel.Text = step == 0 ? (updating ? "更新現有版本" : "僅安裝給目前帳戶") : Names[preset];
-        activeMode.Text = preset == 3 ? "自訂設定　勾選要啟用的功能" :
-            Names[preset] + "　修改選項後會切換為自訂設定";
+        stageLabel.Text = step == 0 ? FirstStage() : Names[preset];
+        activeMode.Text = ModeText(preset);
         for (int i = 0; i < presets.Length; ++i) {
             bool selected = i == preset;
             Color fill = selected ? Selected : Color.White;
@@ -302,7 +364,9 @@ internal sealed class Wizard : Form
     {
         var body = new Panel { Font = Font };
         int pad = Dp(24), inner = width - 2 * pad;
-        int y = AddLabel(body, Section(updating ? "目前安裝位置" : "安裝資料夾"), pad, Dp(20), inner) + Dp(8);
+        string heading = updating ? Setup.L("目前安裝位置", "現在のインストール先", "Current installation folder")
+                                  : Setup.L("安裝資料夾", "インストール先", "Installation folder");
+        int y = AddLabel(body, Section(heading), pad, Dp(20), inner) + Dp(8);
         int rowHeight = Math.Max(Dp(36), Math.Max(location.PreferredHeight + Dp(8), Font.Height + Dp(16)));
         int fieldWidth = inner;
         if (browse != null) {
@@ -313,27 +377,48 @@ internal sealed class Wizard : Form
         }
         location.SetBounds(pad, y + (rowHeight - location.PreferredHeight) / 2, fieldWidth, location.PreferredHeight);
         body.Controls.Add(location);
-        string guidance = updating ? "更新時沿用此位置，保留個人設定、操作紀錄與索引。" :
-            "按「瀏覽」選擇上層資料夾，安裝程式會自動加上 AlderFlow 子資料夾。";
+        string guidance = updating
+            ? Setup.L("更新時沿用此位置，保留個人設定、操作紀錄與索引。",
+                      "同じ場所で更新し、個人設定、操作履歴、インデックスを保持します。",
+                      "The update keeps this location, your settings, activity history and indexes.")
+            : Setup.L("按「瀏覽」選擇上層資料夾，安裝程式會自動加上 AlderFlow 子資料夾。",
+                      "「参照」で親フォルダーを選ぶと、インストール先に AlderFlow サブフォルダーが自動で追加されます。",
+                      "Choose a parent folder with Browse. Setup adds the AlderFlow subfolder automatically.");
+        string emptyHint = Setup.L("請輸入安裝位置，或按「瀏覽」選擇資料夾。",
+                                   "インストール先を入力するか、「参照」でフォルダーを選んでください。",
+                                   "Enter an installation path or select a folder with Browse.");
         var pathHint = Caption(guidance, 9.5F, FontStyle.Regular, Muted);
-        y = AddLabel(body, pathHint, pad, y + rowHeight + Dp(8), inner);
+        AddLabel(body, pathHint, pad, y + rowHeight + Dp(8), inner);
+        pathHint.Height = Math.Max(pathHint.Height, HeightOf(emptyHint, pathHint.Font, inner));
+        y = pathHint.Bottom;
         location.AccessibleDescription = guidance;
         location.TextChanged += delegate {
             bool empty = String.IsNullOrWhiteSpace(Destination);
             next.Enabled = !empty;
             next.BackColor = empty ? Line : Accent;
             pathHint.ForeColor = empty ? ErrorText : Muted;
-            pathHint.Text = empty ? "請輸入安裝位置，或按「瀏覽」選擇資料夾。" : guidance;
+            pathHint.Text = empty ? emptyHint : guidance;
             location.AccessibleDescription = pathHint.Text;
         };
         y = Rule(body, pad, y + Dp(16), inner);
-        y = AddLabel(body, Section("捷徑"), pad, y + Dp(16), inner);
-        y = Setting(body, desktop, "在桌面按兩下捷徑即可開啟 AlderFlow。", pad, y + Dp(8), inner);
-        y = Setting(body, start, "從「開始」搜尋 AlderFlow，或在應用程式清單中找到它。", pad, y + Dp(8), inner);
+        y = AddLabel(body, Section(Setup.L("捷徑", "ショートカット", "Shortcuts")), pad, y + Dp(16), inner);
+        y = Setting(body, desktop, Setup.L("在桌面按兩下捷徑即可開啟 AlderFlow。",
+            "デスクトップのショートカットをダブルクリックすると、AlderFlow が開きます。",
+            "Double-click the desktop shortcut to open AlderFlow."), pad, y + Dp(8), inner);
+        y = Setting(body, start, Setup.L("從「開始」搜尋 AlderFlow，或在應用程式清單中找到它。",
+            "スタートメニューで AlderFlow を検索するか、アプリの一覧から開けます。",
+            "Search for AlderFlow in Start or find it in the list of apps."), pad, y + Dp(8), inner);
         y = Rule(body, pad, y + Dp(16), inner);
-        y = Setting(body, launch, "只影響這次是否開啟主視窗。登入時是否常駐可在下一步設定。", pad, y + Dp(12), inner);
-        y = Tip(body, updating ? "下一步可調整 Windows 整合。按下「更新」後，變更才會生效。" :
-            "下一步可選擇 Windows 整合模式。預設為「獨立使用」，按下「安裝」後才會套用設定。",
+        y = Setting(body, launch, Setup.L("只影響這次是否開啟主視窗。登入時是否常駐可在下一步設定。",
+            "今回メインウィンドウを開くかどうかだけを指定します。ログイン時の自動起動は次の画面で設定できます。",
+            "This only controls whether the main window opens this time. You can configure startup at sign-in in the next step."), pad, y + Dp(12), inner);
+        y = Tip(body, updating
+            ? Setup.L("下一步可調整 Windows 整合。按下「更新」後，變更才會生效。",
+                      "次の画面で Windows 連携を変更できます。「更新」を押すと変更が反映されます。",
+                      "You can change Windows integration in the next step. Changes take effect when you click Update.")
+            : Setup.L("下一步可選擇 Windows 整合模式。預設為「獨立使用」，按下「安裝」後才會套用設定。",
+                      "次の画面で Windows 連携モードを選べます。初期設定は「単独で使用」です。「インストール」を押すと設定が反映されます。",
+                      "Choose a Windows integration mode in the next step. Standalone is the default. Your settings take effect when you click Install."),
             pad, y + Dp(20), inner);
         body.Size = new Size(width, y + Dp(20));
         return body;
@@ -343,7 +428,9 @@ internal sealed class Wizard : Form
     {
         var body = new Panel { Font = Font };
         int pad = Dp(24), inner = width - 2 * pad, inset = Dp(12), indent = Dp(24);
-        int y = Hint(body, "選擇要交給 AlderFlow 的操作。下一步仍可逐項調整。", pad, Dp(16), inner) + Dp(12);
+        int y = Hint(body, Setup.L("選擇要交給 AlderFlow 的操作。下一步仍可逐項調整。",
+            "AlderFlow に任せる操作を選んでください。次の画面で個別に調整できます。",
+            "Choose which actions AlderFlow handles. You can adjust each option in the next step."), pad, Dp(16), inner) + Dp(12);
         for (int i = 0; i < Names.Length; ++i) {
             int index = i, top = y;
             var radio = presets[i] = new RadioButton {
@@ -366,7 +453,9 @@ internal sealed class Wizard : Form
             row.SendToBack();
             if (i < Names.Length - 1) y = Rule(body, pad, y, inner);
         }
-        y = Tip(body, "Windows 11 第一層右鍵選單需管理員核准專用憑證。日後可在 AlderFlow 的「Windows 整合」調整或還原設定。",
+        y = Tip(body, Setup.L("Windows 11 第一層右鍵選單需管理員核准專用憑證。日後可在 AlderFlow 的「Windows 整合」調整或還原設定。",
+            "Windows 11 の最上位の右クリックメニューに表示するには、管理者による専用証明書の承認が必要です。後から AlderFlow の「Windows 連携」で設定を変更したり、元に戻したりできます。",
+            "The main Windows 11 context menu requires administrator approval for the package certificate. You can change or restore these settings later under Windows integration in AlderFlow."),
             pad, y + Dp(16), inner);
         body.Size = new Size(width, y + Dp(16));
         return body;
@@ -376,9 +465,17 @@ internal sealed class Wizard : Form
     {
         var body = new Panel { Font = Font };
         int pad = Dp(24), inner = width - 2 * pad;
-        activeMode.Text = "自訂設定　修改選項後會切換為自訂設定";
-        int y = AddLabel(body, activeMode, pad, Dp(16), inner);
-        string[] groups = { "開啟資料夾與右鍵選單", "快捷鍵與背景執行", "從其他程式開啟" };
+        int modeHeight = 0;
+        for (int i = 0; i < Names.Length; ++i)
+            modeHeight = Math.Max(modeHeight, HeightOf(ModeText(i), activeMode.Font, inner));
+        activeMode.SetBounds(pad, Dp(16), inner, modeHeight);
+        body.Controls.Add(activeMode);
+        int y = activeMode.Bottom;
+        string[] groups = {
+            Setup.L("開啟資料夾與右鍵選單", "フォルダーと右クリックメニュー", "Folders and context menu"),
+            Setup.L("快捷鍵與背景執行", "ショートカットキーとバックグラウンド動作", "Keyboard shortcut and background activity"),
+            Setup.L("從其他程式開啟", "他のアプリから開く", "Opening from other apps")
+        };
         for (int i = 0; i < switches.Length; ++i) {
             if (i % 3 == 0) {
                 if (i != 0) y = Rule(body, pad, y + Dp(16), inner);
@@ -386,11 +483,15 @@ internal sealed class Wizard : Form
             }
             y = Setting(body, switches[i], Details[i], pad, y + Dp(8), inner);
             if (i == 5) {
-                y = Tip(body, "Win + E 和視窗轉交需要背景常駐。啟用任一項後，即使不開啟主視窗，AlderFlow 也會在安裝完成時啟動。可從系統匣結束程式。",
+                y = Tip(body, Setup.L("Win + E 和視窗轉交需要背景常駐。啟用任一項後，即使不開啟主視窗，AlderFlow 也會在安裝完成時啟動。可從系統匣結束程式。",
+                    "Win + E とウィンドウの引き継ぎには常駐が必要です。どちらかを有効にすると、メインウィンドウを開かない場合でもセットアップ完了時に AlderFlow が起動します。通知領域から終了できます。",
+                    "Win + E and window redirection require AlderFlow to run in the background. Enabling either starts AlderFlow when setup finishes, even if you chose to keep the main window closed. You can quit from the system tray."),
                     pad, y + Dp(12), inner);
             }
         }
-        y = Hint(body, "在新分頁開啟。若相同路徑已開啟，會切回原分頁。", pad, y + Dp(8), inner);
+        y = Hint(body, Setup.L("在新分頁開啟。若相同路徑已開啟，會切回原分頁。",
+            "新しいタブで開きます。同じ場所が開いている場合はそのタブに切り替えます。",
+            "Locations open in a new tab. If the same location is already open, AlderFlow switches to that tab."), pad, y + Dp(8), inner);
         body.Size = new Size(width, y + Dp(20));
         return body;
     }
@@ -400,7 +501,7 @@ internal sealed class Wizard : Form
         var head = new Panel { BackColor = Soft, TabStop = false };
         int pad = Dp(24), size = Dp(36), left = pad;
         if (appIcon != null && width >= Dp(480)) left += size + Dp(12);
-        int countWidth = TextRenderer.MeasureText("步驟 3 / 3", stepCount.Font).Width + Dp(8);
+        int countWidth = TextRenderer.MeasureText(StepText(3), stepCount.Font).Width + Dp(8);
         int titleWidth = width - left - pad - countWidth - Dp(12);
         int height = Math.Max(size, stepCount.Font.Height + Dp(8));
         foreach (string title in Steps)
@@ -432,7 +533,11 @@ internal sealed class Wizard : Form
         int pad = Dp(24), gap = Dp(8), top = Dp(12);
         int height = Math.Max(Dp(36), Font.Height + Dp(16));
         int maxButton = (width - 2 * pad - 2 * gap) / 3;
-        int button = Math.Min(maxButton, Math.Max(Dp(96), TextRenderer.MeasureText("確認選項", next.Font).Width + Dp(24)));
+        int textWidth = Math.Max(TextRenderer.MeasureText(previous.Text, previous.Font).Width,
+                                 TextRenderer.MeasureText(cancel.Text, cancel.Font).Width);
+        for (int i = 0; i < Steps.Length; ++i)
+            textWidth = Math.Max(textWidth, TextRenderer.MeasureText(NextText(i), next.Font).Width);
+        int button = Math.Min(maxButton, Math.Max(Dp(96), textWidth + Dp(24)));
         footer.Size = new Size(width, height + top * 2);
         Rule(footer, 0, 0, width);
         next.SetBounds(width - pad - button, top, button, height);
@@ -443,7 +548,10 @@ internal sealed class Wizard : Form
         cancel.TabIndex = 2;
         footer.Controls.AddRange(new Control[] { previous, next, cancel });
         int room = cancel.Left - pad - gap;
-        if (room >= TextRenderer.MeasureText("僅安裝給目前帳戶", stageLabel.Font).Width + Dp(8)) {
+        int stageWidth = TextRenderer.MeasureText(FirstStage(), stageLabel.Font).Width;
+        foreach (string mode in Names)
+            stageWidth = Math.Max(stageWidth, TextRenderer.MeasureText(mode, stageLabel.Font).Width);
+        if (room >= stageWidth + Dp(8)) {
             stageLabel.SetBounds(pad, top, room, height);
             footer.Controls.Add(stageLabel);
         }
@@ -454,7 +562,8 @@ internal sealed class Wizard : Form
     {
         using (FolderBrowserDialog picker = new FolderBrowserDialog())
         {
-            picker.Description = "選擇安裝位置的上層資料夾";
+            picker.Description = Setup.L("選擇安裝位置的上層資料夾", "インストール先の親フォルダーを選択してください",
+                "Choose the parent folder for the installation.");
             picker.ShowNewFolderButton = true;
             if (picker.ShowDialog(this) != DialogResult.OK) return;
             string parent = picker.SelectedPath;
@@ -469,7 +578,7 @@ internal sealed class Wizard : Form
     private static Label Caption(string text, float size, FontStyle style, Color color)
     {
         return new Label {
-            Font = new Font("Microsoft JhengHei UI", size, style, GraphicsUnit.Point),
+            Font = new Font(UiFont, size, style, GraphicsUnit.Point),
             ForeColor = color, Text = text, UseMnemonic = false,
             TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty
         };

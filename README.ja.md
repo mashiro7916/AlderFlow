@@ -1,6 +1,6 @@
 # AlderFlow
 
-[繁體中文](README.md) · [English](README.en.md) · **日本語** · [アーキテクチャ（英語）](docs/ARCHITECTURE.md)
+[繁體中文](README.zh-TW.md) · [English](README.md) · **日本語** · [アーキテクチャ（英語）](docs/ARCHITECTURE.md)
 
 AlderFlow は Rust と GPUI で開発した Windows x64 向けのファイルマネージャーです。2 つのフォルダーを左右に並べて操作できます。複数の場所にあるファイルをバスケットに集めれば、まとめて移動したり、ZIP に圧縮したり、ブラウザーにドラッグしてアップロードしたりできます。
 
