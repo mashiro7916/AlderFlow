@@ -244,6 +244,11 @@ impl Browser {
             pins: self.pins.clone(), frequent: self.frequent_files.paths().to_vec(),
         });
         PROFILE.with(|p| p.replace(Some(shared.clone())));
+        // A preference edit must not replace the last saved window layout.
+        let mut saved = Session::read();
+        saved.adapt_portable_paths();
+        saved.portable_source = PortableSource::current();
+        shared.apply(&mut saved);
         // Never re-enter a borrowed window in its own input callback.
         cx.spawn(async move |_, app| {
             if !PROFILE.with(|p| p.borrow().as_ref().is_some_and(|s| std::rc::Rc::ptr_eq(s, &shared))) {
@@ -271,11 +276,6 @@ impl Browser {
                 });
             }
         }).detach();
-        // A preference edit must not replace the last saved window layout.
-        let mut saved = Session::read();
-        saved.adapt_portable_paths();
-        saved.portable_source = PortableSource::current();
-        shared.apply(&mut saved);
         saved.write()
     }
 

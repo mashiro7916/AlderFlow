@@ -582,6 +582,7 @@ impl Render for FolderTree {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use super::{
         Arc, AtomicBool, Children, FolderTree, Node, Path, PathBuf, UniformListScrollHandle,
         archive_ui, fs,
