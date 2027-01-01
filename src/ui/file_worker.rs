@@ -1,7 +1,140 @@
 //! One serial worker owns the operation journal. UI updates stay on the foreground thread.
 use super::*;
 
-pub(super) type WorkQueue = mpsc::Sender<(Work, Arc<shell::FileProgress>)>;
+use crate::history::{Journal, Record};
+use std::collections::HashMap;
+use std::sync::{OnceLock, atomic::AtomicU64};
+
+type Submission = (Work, Arc<shell::FileProgress>, u64);
+
+enum Request {
+    Subscribe(u64, async_channel::Sender<Update>),
+    Unsubscribe(u64),
+    Run(u64, Submission),
+}
+
+// Only the initiating window may finish its ticket, retry, or remap tags.
+struct Completion {
+    result: Result<String, String>,
+    moved: Vec<PathBuf>,
+    clearing: bool,
+    check_locks: bool,
+    new_record: bool,
+    undo: Option<u64>,
+}
+
+struct Update {
+    revision: u64,
+    records: Vec<Arc<Record>>,
+    notice: Option<String>,
+    completion: Option<Completion>,
+}
+
+pub(super) struct WorkQueue {
+    window: u64,
+    service: mpsc::Sender<Request>,
+    pub(super) revision: u64,
+}
+
+impl WorkQueue {
+    pub(super) fn send(&self, submission: Submission) -> Result<(), ()> {
+        self.service.send(Request::Run(self.window, submission)).map_err(|_| ())
+    }
+}
+
+impl Drop for WorkQueue {
+    fn drop(&mut self) {
+        let _ = self.service.send(Request::Unsubscribe(self.window));
+    }
+}
+
+fn history_changed() -> &'static str {
+    crate::tr!(
+        "操作紀錄已變更，請重新選取要復原或清除的項目。",
+        "履歴が変更されました。元に戻す操作または消去する履歴をもう一度確認してください。",
+        "History changed. Review the entries again before undoing or clearing them."
+    )
+}
+
+fn snapshot(journal: &Journal, revision: u64, completion: Option<Completion>) -> Update {
+    Update {
+        revision,
+        records: journal.records.clone(),
+        notice: journal.warning.clone(),
+        completion,
+    }
+}
+
+// A process runs one profile. Keep its journal alive while the tray host is
+// running, even when the final Browser closes. The worker never owns GPUI views.
+fn serve(requests: mpsc::Receiver<Request>) {
+    let mut journal = Journal::load();
+    let mut revision = 0u64;
+    let mut subscribers = HashMap::new();
+    loop {
+        let (owner, mut completion) = match requests.recv_timeout(journal.until_expiry()) {
+            Ok(Request::Subscribe(window, listener)) => {
+                if listener.try_send(snapshot(&journal, revision, None)).is_ok() {
+                    subscribers.insert(window, listener);
+                }
+                continue;
+            }
+            Ok(Request::Unsubscribe(window)) => {
+                subscribers.remove(&window);
+                continue;
+            }
+            Ok(Request::Run(window, (job, progress, observed))) => {
+                let clearing = matches!(job, Work::ClearHistory);
+                let undo = match &job {
+                    Work::Undo(id) => Some(*id),
+                    _ => None,
+                };
+                let check_locks = matches!(
+                    &job,
+                    Work::Batch(_) | Work::Shell(Job::Rename(..) | Job::Recycle(_) | Job::Move(..))
+                );
+                let previous = journal.records.first().map(|row| row.id);
+                let count = journal.records.len();
+                // Recheck the revision seen when the user confirmed. Another
+                // window may have committed work while this request was queued.
+                let stale = (clearing || undo.is_some()) && observed != revision;
+                let (result, moved) = if stale {
+                    (Err(history_changed().to_owned()), Vec::new())
+                } else if progress.cancelled() {
+                    // Let the normal begin() path report cancellation without probing paths.
+                    journal.run_with_progress(job, progress)
+                } else {
+                    match progress.validate_sources() {
+                        Ok(()) => journal.run_with_progress(job, progress),
+                        Err(reason) => (Err(reason), Vec::new()),
+                    }
+                };
+                let newest = journal.records.first().map(|row| row.id);
+                let new_record = !clearing && undo.is_none() && newest.is_some() && previous != newest;
+                if count != journal.records.len() || new_record || (!stale && undo.is_some()) {
+                    revision = revision.wrapping_add(1);
+                }
+                (Some(window), Some(Completion {
+                    result, moved, clearing, check_locks: check_locks && new_record, new_record, undo,
+                }))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !journal.expire() {
+                    continue;
+                }
+                revision = revision.wrapping_add(1);
+                (None, None)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        // Each receiver is unbounded and consumed in order. A closed window
+        // must never stall a different window's operation or receive its result.
+        subscribers.retain(|&id, listener| {
+            let local = if owner == Some(id) { completion.take() } else { None };
+            listener.try_send(snapshot(&journal, revision, local)).is_ok()
+        });
+    }
+}
 
 // Use actual Shell destinations (including any conflict renames), never the
 // requested target. A partially successful undo changes only newly reverted rows.
@@ -46,70 +179,49 @@ fn tag_moves(
 }
 
 pub(super) fn start(cx: &mut Cx) -> WorkQueue {
-    let (tx, rx) = mpsc::channel::<(Work, Arc<shell::FileProgress>)>();
+    static SERVICE: OnceLock<mpsc::Sender<Request>> = OnceLock::new();
+    static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
+    let service = SERVICE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || serve(rx));
+        tx
+    }).clone();
+    let window = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let (finish, results) = async_channel::unbounded();
-    std::thread::spawn(move || {
-        let mut journal = crate::history::Journal::load();
-        if finish
-            .send_blocking((journal.records.clone(), journal.warning.clone(), None))
-            .is_err()
-        {
-            return;
-        }
-        loop {
-            let outcome = match rx.recv_timeout(journal.until_expiry()) {
-                Ok((job, progress)) => {
-                    let clearing = matches!(job, Work::ClearHistory);
-                    let undo = match &job {
-                        Work::Undo(id) => Some(*id),
-                        _ => None,
-                    };
-                    let check_locks = matches!(
-                        &job,
-                        Work::Batch(_)
-                            | Work::Shell(Job::Rename(..) | Job::Recycle(_) | Job::Move(..))
-                    );
-                    let previous = journal.records.first().map(|row| row.id);
-                    let result = journal.run_with_progress(job, progress);
-                    let new_record = previous != journal.records.first().map(|row| row.id);
-                    Some((result, clearing, check_locks && new_record, new_record, undo))
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if !journal.expire() {
-                        continue;
-                    }
-                    None
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            };
-            if finish
-                .send_blocking((journal.records.clone(), journal.warning.clone(), outcome))
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
+    let _ = service.send(Request::Subscribe(window, finish));
     cx.spawn(async move |this, cx| {
-        while let Ok((records, notice, outcome)) = results.recv().await {
+        while let Ok(Update { revision, records, notice, completion }) = results.recv().await {
             if this
                 .update(cx, |this, cx| {
+                    let changed = this.timeline_ready && this.queue.revision != revision;
+                    this.queue.revision = revision;
                     let previous = std::mem::replace(&mut this.timeline, records);
                     this.timeline_ready = true;
                     this.timeline_notice = notice;
-                    if let Some(Modal::Timeline {
-                        selected: Some(id), ..
-                    }) = &this.dialog
-                    {
-                        if !this.timeline.iter().any(|r| r.id == *id) {
-                            this.dialog = Some(Modal::Timeline {
-                                selected: None,
-                                confirm: false,
-                            });
-                            this.timeline_scroll = UniformListScrollHandle::new();
+                    let stale_confirmation = changed && matches!(
+                        this.dialog,
+                        Some(Modal::ClearHistory | Modal::Timeline { confirm: true, .. })
+                    );
+                    let missing = matches!(&this.dialog,
+                        Some(Modal::Timeline { selected: Some(id), .. })
+                        if !this.timeline.iter().any(|r| r.id == *id)
+                    );
+                    if stale_confirmation || missing {
+                        this.dialog = Some(Modal::Timeline { selected: None, confirm: false });
+                        this.timeline_scroll = UniformListScrollHandle::new();
+                        if stale_confirmation && this.timeline_notice.is_none() {
+                            this.timeline_notice = Some(history_changed().to_owned());
                         }
                     }
-                    let Some(((result, moved), clearing, check_locks, new_record, undo)) = outcome else {
+                    let Some(Completion {
+                        result, moved, clearing, check_locks, new_record, undo,
+                    }) = completion else {
+                        if changed {
+                            let added = this.timeline.first().is_some_and(|r| {
+                                previous.first().is_none_or(|old| r.id > old.id)
+                            });
+                            this.tree_after_work(added, cx);
+                        }
                         cx.notify();
                         return;
                     };
@@ -179,5 +291,5 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
         }
     })
     .detach();
-    tx
+    WorkQueue { window, service, revision: 0 }
 }

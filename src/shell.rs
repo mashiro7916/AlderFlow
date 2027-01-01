@@ -3,6 +3,7 @@ pub(crate) mod batch;
 pub(crate) mod clip_image;
 pub(crate) mod drag;
 pub(crate) mod frequent;
+pub(crate) mod identity;
 pub(crate) mod locks;
 pub(crate) mod paste_file;
 pub(crate) mod watch;
@@ -165,13 +166,53 @@ pub fn perform(job: Job) -> Result<String, String> {
 }
 
 pub fn perform_tracked(
-    job: Job,
+    mut job: Job,
     progress: Arc<FileProgress>,
 ) -> (Result<String, String>, Vec<crate::history::Effect>) {
+    // Skip replaced items without preventing independent siblings from running.
+    // The original identity stays with the retry, even on a second failure.
+    let mut skipped = Vec::new();
+    let mut first_reason = None;
+    let remaining = match &mut job {
+        Job::Copy(paths, _) | Job::Move(paths, _) | Job::Recycle(paths) => {
+            paths.retain(|path| {
+                if !progress.checkpoint() {
+                    return false;
+                }
+                if let Err(reason) = progress.validate_path(path) {
+                    first_reason.get_or_insert_with(|| reason.clone());
+                    skipped.push(crate::history::Effect::failed(Some(path.clone()), None, reason));
+                    return false;
+                }
+                true
+            });
+            !paths.is_empty()
+        }
+        _ => true,
+    };
     let entries = events::plan(&job);
-    let mut result = execute(job, &entries, Some(progress.clone()));
+    let mut result = if !progress.checkpoint() {
+        Err(shell_error(Error::from_hresult(E_ABORT)))
+    } else if remaining {
+        execute(job, &entries, Some(progress.clone()))
+    } else {
+        Err(crate::tr!("沒有可操作的項目。", "操作できる項目がありません。", "No eligible items.").into())
+    };
     progress.finish();
-    let effects = events::finish(entries, &mut result);
+    let mut effects = events::finish(entries, &mut result);
+    if let Some(reason) = first_reason {
+        let skipped_count = skipped.len();
+        let message = crate::tf!(
+            "略過 {skipped_count} 項。{reason}",
+            "{skipped_count} 件をスキップしました。{reason}",
+            "Skipped {skipped_count} items. {reason}"
+        );
+        result = match result {
+            Err(other) if remaining => Err(format!("{message}  {other}")),
+            _ => Err(message),
+        };
+        effects.extend(skipped);
+    }
     (result, effects)
 }
 
@@ -329,6 +370,9 @@ fn execute_with_tree(
         if let Some(cookie) = cookie {
             let _ = operation.Unadvise(cookie);
         }
+        if let Some(reason) = report.identity_error.get() {
+            return Err(reason.clone());
+        }
         if report.blocked.load(Ordering::Relaxed) {
             return Err(
                 crate::tr!("Windows 無法回收此項目，已阻止永久刪除。先前完成的項目可能已移到回收筒", "ごみ箱に移せないため、完全な削除を防ぎました。先に処理した項目はごみ箱にある可能性があります。", "Permanent deletion blocked because Windows could not recycle this item. Earlier items may be in the Recycle Bin.").into(),
@@ -350,6 +394,7 @@ fn execute_with_tree(
 struct Report {
     control: Option<Arc<FileProgress>>,
     blocked: AtomicBool,
+    identity_error: std::sync::OnceLock<String>,
     problem: AtomicI32,
 }
 
@@ -379,14 +424,36 @@ struct Progress {
     entry: Option<Arc<Entry>>,
 }
 
+impl Progress_Impl {
+    // Shell may wait on a collision dialog, a pause or earlier items long
+    // after initial validation. Recheck the top-level object after any pause.
+    fn check_item(&self, kind: Kind, source: Option<&IShellItem>) -> WinResult<()> {
+        self.report.checkpoint()?;
+        let (Some(entry), Some(progress)) = (&self.entry, &self.report.control) else {
+            return Ok(());
+        };
+        if !entry.belongs(kind, source) {
+            return Ok(());
+        }
+        let result = progress.validate_destination().and_then(|()| {
+            entry.source().map_or(Ok(()), |path| progress.validate_path(path))
+        });
+        if let Err(reason) = result {
+            let _ = self.report.identity_error.set(reason);
+            return Err(Error::from_hresult(E_ABORT));
+        }
+        Ok(())
+    }
+}
+
 #[allow(non_snake_case)]
 impl IFileOperationProgressSink_Impl for Progress_Impl {
-    fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> WinResult<()> {
+    fn PreDeleteItem(&self, flags: u32, source: Ref<IShellItem>) -> WinResult<()> {
         if self.recycling && flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
             self.report.blocked.store(true, Ordering::Relaxed);
             return Err(Error::from_hresult(E_ABORT));
         }
-        self.report.checkpoint()
+        self.check_item(Kind::Recycle, source.as_ref())
     }
 
     fn StartOperations(&self) -> WinResult<()> {
@@ -396,6 +463,7 @@ impl IFileOperationProgressSink_Impl for Progress_Impl {
         self.report.record(hr)
     }
     fn PreRenameItem(&self, flags: u32, source: Ref<IShellItem>, name: &PCWSTR) -> WinResult<()> {
+        self.check_item(Kind::Rename, source.as_ref())?;
         if let Some(entry) = &self.entry {
             entry.pre(Kind::Rename, flags, source.as_ref(), name);
         }
@@ -421,7 +489,7 @@ impl IFileOperationProgressSink_Impl for Progress_Impl {
         _: Ref<IShellItem>,
         name: &PCWSTR,
     ) -> WinResult<()> {
-        self.report.checkpoint()?;
+        self.check_item(Kind::Move, source.as_ref())?;
         if let Some(entry) = &self.entry {
             entry.pre(Kind::Move, flags, source.as_ref(), name);
         }
@@ -448,7 +516,7 @@ impl IFileOperationProgressSink_Impl for Progress_Impl {
         _: Ref<IShellItem>,
         name: &PCWSTR,
     ) -> WinResult<()> {
-        self.report.checkpoint()?;
+        self.check_item(Kind::Copy, source.as_ref())?;
         if let Some(entry) = &self.entry {
             entry.pre(Kind::Copy, flags, source.as_ref(), name);
         }
@@ -481,6 +549,7 @@ impl IFileOperationProgressSink_Impl for Progress_Impl {
         self.report.record(hr)
     }
     fn PreNewItem(&self, flags: u32, _: Ref<IShellItem>, name: &PCWSTR) -> WinResult<()> {
+        self.check_item(Kind::NewFolder, None)?;
         if let Some(entry) = &self.entry {
             entry.pre(Kind::NewFolder, flags, None, name);
         }

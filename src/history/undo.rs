@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
     io,
@@ -15,7 +16,7 @@ use windows::{
             BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
-            FILE_SHARE_DELETE, FILE_SHARE_READ, FileAttributeTagInfo, FileIdInfo, FileRenameInfo,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdInfo, FileRenameInfo,
             GetFileInformationByHandle, GetFileInformationByHandleEx, MOVEFILE_COPY_ALLOWED,
             MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileInformationByHandle,
         },
@@ -26,7 +27,7 @@ use windows::{
 // Exclude access time and NTFS ChangeTime: reading a file or undoing a later
 // rename must not by itself invalidate the preceding entry in the undo stack.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-struct Identity {
+pub(crate) struct Identity {
     volume: u64,
     id: [u8; 16],
     created: u64,
@@ -52,6 +53,80 @@ pub struct Stamp {
     root: Identity,
     descendants: u64,
     tree: u64,
+}
+
+impl Stamp {
+    pub(super) fn contains_children(&self) -> bool {
+        self.descendants != 0
+    }
+}
+
+// Queued work needs a cheap handle-based identity, not a recursive undo snapshot.
+// A destination represents the actual folder, including a redirected one.
+// Adding an unrelated file to that folder must not invalidate a queued transfer.
+pub(crate) fn queue_identity(path: &Path, destination: bool) -> Result<Identity, String> {
+    let mut flags = FILE_FLAG_BACKUP_SEMANTICS.0;
+    if !destination {
+        flags |= FILE_FLAG_OPEN_REPARSE_POINT.0;
+    }
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0)
+        .custom_flags(flags)
+        .open(path)
+        .map_err(|e| crate::tf!(
+            "無法辨識「{}」。{e}",
+            "「{}」を識別できません。{e}",
+            "Cannot identify “{}”. {e}", path.display()
+        ))?;
+    let mut value = identity(path, &file)?;
+    if destination {
+        if !value.directory() {
+            return Err(crate::tr!(
+                "目的地已不是資料夾。", "保存先がフォルダーではなくなりました。",
+                "The destination is no longer a folder."
+            ).into());
+        }
+        value.modified = 0;
+        value.size = 0;
+        value.links = 0;
+        value.attributes = FILE_ATTRIBUTE_DIRECTORY.0;
+        value.reparse_tag = 0;
+    }
+    Ok(value)
+}
+
+// Transient proof of creation. Keep the first observation of each output.
+// An unknown descendant can never acquire ownership through a later tree walk.
+#[derive(Default)]
+pub(crate) struct Created(HashMap<PathBuf, Identity>);
+
+impl Created {
+    pub(crate) fn observe(&mut self, path: &Path) {
+        if let Ok(item) = queue_identity(path, false) {
+            self.0.entry(path.to_owned()).or_insert(item);
+        }
+    }
+
+    fn check(&self, path: &Path, current: &Identity) -> Result<(), String> {
+        if self.0.get(path).is_some_and(|recorded| {
+            if recorded.directory() && !recorded.link() {
+                // Creating children updates directory timestamps.
+                current.directory() && !current.link() && recorded.volume == current.volume
+                    && recorded.id == current.id && recorded.created == current.created
+            } else {
+                current == recorded
+            }
+        }) {
+            return Ok(());
+        }
+        Err(crate::tf!(
+            "無法確認「{}」由本次操作建立且未變更，已保留整個項目。",
+            "「{}」が今回作成され変更されていないことを確認できないため、項目全体を保持しました。",
+            "Cannot confirm that “{}” was created by this operation and remains unchanged. The whole item was kept.",
+            path.display()
+        ))
+    }
 }
 
 fn check_path(path: &Path) -> Result<(), String> {
@@ -86,7 +161,7 @@ fn identity(path: &Path, file: &File) -> Result<Identity, String> {
     // The File owns the handle for all of these calls. No path-based lookup
     // of the link target is needed, including for junctions and broken links.
     unsafe { GetFileInformationByHandle(handle, &mut info) }
-        .map_err(|e| format!("無法讀取「{}」的檔案身分：{e}", path.display()))?;
+        .map_err(|e| crate::tf!("無法讀取「{}」的檔案身分。{e}", "「{}」のファイル識別情報を読み取れません。{e}", "Cannot read the identity of “{}”. {e}", path.display()))?;
     let mut full = FILE_ID_INFO::default();
     let full_id = unsafe {
         GetFileInformationByHandleEx(
@@ -102,7 +177,7 @@ fn identity(path: &Path, file: &File) -> Result<Identity, String> {
         // Older volumes may only expose the 64-bit file index.
         let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
         if index == 0 || index == u64::MAX {
-            return Err(format!("「{}」沒有可用的檔案識別碼", path.display()));
+            return Err(crate::tf!("「{}」沒有可用的檔案識別碼", "「{}」に有効なファイル ID がありません。", "No usable file ID for “{}”.", path.display()));
         }
         let mut id = [0; 16];
         id[..8].copy_from_slice(&index.to_le_bytes());
@@ -118,15 +193,16 @@ fn identity(path: &Path, file: &File) -> Result<Identity, String> {
                 size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
             )
         }
-        .map_err(|e| format!("無法辨識重新解析點「{}」：{e}", path.display()))?;
+        .map_err(|e| crate::tf!("無法辨識重新解析點「{}」。{e}", "再解析ポイント「{}」を識別できません。{e}", "Cannot identify reparse point “{}”. {e}", path.display()))?;
         // A name surrogate is an opaque leaf. Other reparse directories may
         // contain mutable data, so never pretend they are empty directories.
         if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
             && tag.ReparseTag & 0x2000_0000 == 0
         {
-            return Err(format!(
+            return Err(crate::tf!(
                 "無法安全追蹤重新解析資料夾「{}」的內容",
-                path.display()
+                "再解析フォルダー「{}」の内容を安全に追跡できません。",
+                "Cannot safely track the contents of reparse folder “{}”.", path.display()
             ));
         }
     }
@@ -153,8 +229,11 @@ fn children(path: &Path) -> Result<std::vec::IntoIter<PathBuf>, String> {
     Ok(paths.into_iter())
 }
 
-fn snapshot(path: &Path, file: &File) -> Result<Stamp, String> {
+pub(crate) fn snapshot(path: &Path, file: &File, proof: Option<&Created>) -> Result<Stamp, String> {
     let root = identity(path, file)?;
+    if let Some(created) = proof {
+        created.check(path, &root)?;
+    }
     let mut result = Stamp {
         root,
         descendants: 0,
@@ -175,6 +254,9 @@ fn snapshot(path: &Path, file: &File) -> Result<Stamp, String> {
         };
         let child_file = open_item(&child, false, false)?;
         let item = identity(&child, &child_file)?;
+        if let Some(created) = proof {
+            created.check(&child, &item)?;
+        }
         let relative = child
             .strip_prefix(path)
             .map_err(|_| "子項目不在原資料夾內")?;
@@ -192,7 +274,14 @@ fn snapshot(path: &Path, file: &File) -> Result<Stamp, String> {
 pub fn stamp(path: &Path) -> Result<Stamp, String> {
     check_path(path)?;
     let file = open_item(path, false, false)?;
-    snapshot(path, &file)
+    snapshot(path, &file, None)
+}
+
+pub(crate) fn completion(path: &Path, proof: Option<&Created>) -> Result<Stamp, String> {
+    check_path(path)?;
+    // Post* may still hold a handle with DELETE access until the callback returns.
+    let file = open_item(path, false, true)?;
+    snapshot(path, &file, proof)
 }
 
 fn check_destination(from: &Path, to: &Path) -> Result<(), String> {
@@ -311,7 +400,7 @@ pub fn restore(from: &Path, to: Option<&Path>, expected: &Stamp) -> Result<(), S
         check_destination(from, to)?;
     }
     let file = open_item(from, to.is_some(), false)?;
-    if snapshot(from, &file)? != *expected {
+    if snapshot(from, &file, None)? != *expected {
         return Err(changed(from));
     }
     let Some(to) = to else {
@@ -334,5 +423,18 @@ pub fn restore(from: &Path, to: Option<&Path>, expected: &Stamp) -> Result<(), S
             from.display(),
             to.display()
         )),
+    }
+}
+
+// A flat-view copy contains multiple Shell file operations. Reuse their
+// original callback identities, never the paths' state at batch completion.
+impl Created {
+    pub(crate) fn include_copy(&mut self, effect: &super::Effect) {
+        if effect.eligible()
+            && let (Some(path), Some(stamp)) = (&effect.target, &effect.stamp)
+            && !stamp.root.directory()
+        {
+            self.0.entry(path.clone()).or_insert_with(|| stamp.root.clone());
+        }
     }
 }

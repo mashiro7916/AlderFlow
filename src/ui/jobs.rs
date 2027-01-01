@@ -1,7 +1,7 @@
 //! One FIFO for shell operations. Analysis owns a separate read slot; queued
 //! mutations don't run between a safety check and its corresponding operation.
 use super::*;
-use crate::shell::FileProgress;
+use crate::shell::{FileProgress, identity::Guards};
 use std::collections::VecDeque;
 
 // Drive letters are deliberately conservative. UNC, devices and unknown work
@@ -63,27 +63,49 @@ impl Drives {
     }
 }
 
+fn capture(work: &Work) -> Arc<Guards> {
+    match work {
+        Work::Shell(Job::Copy(paths, dest) | Job::Move(paths, dest)) => {
+            Guards::capture(paths, Some(dest), true)
+        }
+        Work::Shell(Job::Recycle(paths)) => Guards::capture(paths, None, true),
+        Work::Shell(Job::Rename(path, _)) => Guards::capture([path], path.parent(), false),
+        Work::Shell(Job::NewFolder(dir, _)) | Work::Paste(_, dir) => {
+            Guards::capture([], Some(dir), false)
+        }
+        Work::CopyTree { paths, dest, .. } | Work::Archive(paths, dest) => {
+            Guards::capture(paths, Some(dest), false)
+        }
+        Work::Extract(request) => Guards::capture([&request.source], Some(&request.dest), false),
+        Work::Batch(changes) => Guards::capture(
+            changes.iter().filter(|c| c.changed).map(|c| &c.source), None, false,
+        ),
+        Work::Undo(_) | Work::ClearHistory => Guards::capture([], None, false),
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Retry {
     Analysis(space_app::Task),
-    Copy(Vec<PathBuf>, PathBuf),
-    Move(Vec<PathBuf>, PathBuf),
-    Recycle(Vec<PathBuf>),
+    Copy(Vec<PathBuf>, PathBuf, Arc<Guards>),
+    Move(Vec<PathBuf>, PathBuf, Arc<Guards>),
+    Recycle(Vec<PathBuf>, Arc<Guards>),
     Plan(space_app::Task),
 }
 
 impl Retry {
-    fn for_work(work: &Work) -> Option<Self> {
+    fn for_work(work: &Work, guards: &Arc<Guards>) -> Option<Self> {
         match work {
-            Work::Shell(Job::Copy(paths, to)) => Some(Self::Copy(paths.clone(), to.clone())),
-            Work::Shell(Job::Move(paths, to)) => Some(Self::Move(paths.clone(), to.clone())),
-            Work::Shell(Job::Recycle(paths)) => Some(Self::Recycle(paths.clone())),
+            Work::Shell(Job::Copy(paths, to)) => Some(Self::Copy(paths.clone(), to.clone(), guards.clone())),
+            Work::Shell(Job::Move(paths, to)) => Some(Self::Move(paths.clone(), to.clone(), guards.clone())),
+            Work::Shell(Job::Recycle(paths)) => Some(Self::Recycle(paths.clone(), guards.clone())),
             _ => None,
         }
     }
     fn failed_only(mut self, effects: &[crate::history::Effect]) -> Option<Self> {
-        let selected = match &mut self {
-            Self::Copy(paths, _) | Self::Move(paths, _) | Self::Recycle(paths) => paths,
+        let (selected, guards) = match &mut self {
+            Self::Copy(paths, _, guards) | Self::Move(paths, _, guards)
+            | Self::Recycle(paths, guards) => (paths, guards),
             _ => return Some(self),
         };
         let failed: HashSet<_> = effects
@@ -97,7 +119,11 @@ impl Retry {
             .filter_map(|e| e.source.as_ref())
             .collect();
         selected.retain(|p| failed.contains(p) && !done.contains(p));
-        (!selected.is_empty()).then_some(self)
+        if selected.is_empty() {
+            return None;
+        }
+        *guards = guards.subset(selected);
+        Some(self)
     }
 }
 
@@ -107,10 +133,16 @@ pub(super) struct FileTicket {
     pub work: Option<Work>,
     retry: Option<Retry>,
     pub planned: bool,
+    history_revision: u64,
     pub drives: Drives,
 }
 impl FileTicket {
     fn new(work: Work, plan: Option<space_app::Task>) -> Self {
+        let guards = capture(&work);
+        Self::with_guards(work, plan, guards)
+    }
+
+    fn with_guards(work: Work, plan: Option<space_app::Task>, guards: Arc<Guards>) -> Self {
         let label = match &work {
             Work::CopyTree { paths, dest, .. } => crate::tf!(
                 "保留結構複製 {} 個檔案至 {}", "階層を保ち {} ファイルを {} にコピー",
@@ -132,11 +164,12 @@ impl FileTicket {
             Work::ClearHistory => crate::tr!("清除操作紀錄", "操作履歴を消去", "Clear activity history").into(),
         };
         let planned = plan.is_some();
-        let retry = plan.map(Retry::Plan).or_else(|| Retry::for_work(&work));
+        let retry = plan.map(Retry::Plan).or_else(|| Retry::for_work(&work, &guards));
         Self {
             label,
             drives: Drives::file(&work),
-            progress: Arc::new(FileProgress::default()),
+            history_revision: 0,
+            progress: Arc::new(FileProgress::guarded(guards)),
             work: Some(work),
             retry,
             planned,
@@ -155,6 +188,8 @@ pub(super) struct Notice {
 pub(super) struct Jobs {
     pub files: VecDeque<FileTicket>,
     pub notices: VecDeque<Arc<Notice>>,
+    // Freeze the source while a recycle/rename prompt is waiting for input.
+    pub(super) confirming: Option<Arc<Guards>>,
 }
 impl Drop for Jobs {
     fn drop(&mut self) {
@@ -209,7 +244,22 @@ impl Browser {
             .is_some_and(|job| !Drives::analysis(task, &self.space).disjoint(job.drives))
     }
     pub(super) fn queue_work(&mut self, work: Work, plan: Option<space_app::Task>) {
-        let item = FileTicket::new(work, plan);
+        self.submit_ticket(FileTicket::new(work, plan));
+    }
+    pub(super) fn queue_confirmed(&mut self, job: Job) {
+        let work = Work::Shell(job);
+        let Some(guards) = self.jobs.confirming.take() else {
+            self.error(crate::tr!(
+                "無法確認原始項目，請重新選取。",
+                "元の項目を確認できません。選び直してください。",
+                "Could not identify the original item. Select it again."
+            ));
+            return;
+        };
+        self.submit_ticket(FileTicket::with_guards(work, None, guards));
+    }
+    fn submit_ticket(&mut self, mut item: FileTicket) {
+        item.history_revision = self.queue.revision;
         if item.planned {
             self.jobs.files.push_front(item);
         } else {
@@ -248,7 +298,7 @@ impl Browser {
             let Some(work) = front.work.take() else {
                 return;
             };
-            if self.queue.send((work, front.progress.clone())).is_ok() {
+            if self.queue.send((work, front.progress.clone(), front.history_revision)).is_ok() {
                 return;
             }
             self.jobs.files.pop_front();
@@ -319,10 +369,17 @@ impl Browser {
         self.jobs_open = false;
         match retry {
             Retry::Analysis(task) => self.retry_analysis(task.clone(), w, cx),
-            Retry::Copy(paths, to) | Retry::Move(paths, to) => {
-                self.transfer_files(paths.clone(), to.clone(), matches!(retry, Retry::Move(..)));
+            Retry::Copy(paths, to, guards) | Retry::Move(paths, to, guards) => {
+                let job = if matches!(retry, Retry::Move(..)) {
+                    Job::Move(paths.clone(), to.clone())
+                } else {
+                    Job::Copy(paths.clone(), to.clone())
+                };
+                self.submit_ticket(FileTicket::with_guards(Work::Shell(job), None, guards.clone()));
             }
-            Retry::Recycle(paths) => self.prompt(Modal::Recycle(paths.clone()), w, cx),
+            Retry::Recycle(paths, guards) => {
+                self.prompt_guarded(Modal::Recycle(paths.clone()), Some(guards.clone()), w, cx);
+            }
             Retry::Plan(task) => {
                 // Never replay destructive operations by stale catalog row number.
                 let page = if matches!(task, space_app::Task::RecycleOne(..)) {
@@ -374,7 +431,7 @@ mod tests {
             crate::history::Effect::success(Some(a), None),
             crate::history::Effect::failed(Some(b.clone()), None, "busy".into()),
         ];
-        let Some(Retry::Copy(todo, _)) = retry.failed_only(&effects) else {
+        let Some(Retry::Copy(todo, ..)) = retry.failed_only(&effects) else {
             panic!("retry missing")
         };
         assert_eq!(todo, vec![b]);

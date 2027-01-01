@@ -1,7 +1,7 @@
 //! Per-request Shell observations. One sink is bound to each queued top-level
 //! item, so walking a folder cannot turn its children into extra history rows.
 use super::{Job, same_path, shell_error};
-use crate::history::Effect;
+use crate::history::{Effect, Kind as HistoryKind, undo::Created};
 use std::{
     ffi::OsString,
     fs,
@@ -47,6 +47,8 @@ struct Observed {
     flags: u32,
     actual: Option<PathBuf>,
     completed: bool,
+    effect: Option<Effect>,
+    created: Created,
     failure: Option<String>,
     unsafe_reason: Option<&'static str>,
 }
@@ -83,6 +85,13 @@ pub(super) fn plan(job: &Job) -> Vec<Arc<Entry>> {
             vec![Entry::new(Kind::NewFolder, None, Some(parent.join(name)))]
         }
     }
+}
+
+pub(super) fn plan_flat(paths: &[PathBuf], root: &Path, output: &Path) -> Vec<Arc<Entry>> {
+    paths.iter().map(|source| {
+        let target = source.strip_prefix(root).ok().map(|rel| output.join(rel));
+        Entry::new(Kind::Copy, Some(source.clone()), target)
+    }).collect()
 }
 
 fn definitely_free(path: &Path) -> bool {
@@ -147,7 +156,11 @@ impl Entry {
         })
     }
 
-    fn belongs(&self, kind: Kind, source: Option<&IShellItem>) -> bool {
+    pub(super) fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
+    }
+
+    pub(super) fn belongs(&self, kind: Kind, source: Option<&IShellItem>) -> bool {
         if self.kind != kind {
             return false;
         }
@@ -191,11 +204,21 @@ impl Entry {
         let skipped =
             hr == COPYENGINE_S_USER_IGNORED || hr == COPYENGINE_S_ALREADY_DONE || hr.0 == 1;
         if !self.belongs(kind, source) {
-            if hr.is_err() || skipped || hr == COPYENGINE_S_MERGE {
-                self.seen
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .unsafe_reason = Some("子項目可能只完成部分操作或已合併");
+            let mut state = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if hr.is_err() || skipped || hr == COPYENGINE_S_MERGE
+                || flags & TSF_OVERWRITE_EXIST.0 as u32 != 0
+            {
+                state.unsafe_reason = Some(crate::tr!(
+                    "子項目可能只完成部分操作或已合併。",
+                    "子項目が一部しか処理されていないか、統合されています。",
+                    "Some child items may have been skipped, overwritten, or merged."
+                ));
+            } else if self.kind == Kind::Copy && self.directory
+                && matches!(kind, Kind::Copy | Kind::NewFolder)
+                && (hr.0 == 0 || hr == COPYENGINE_S_KEEP_BOTH)
+                && let Some(path) = created.and_then(|item| actual_path(item, false))
+            {
+                state.created.observe(&path);
             }
             return;
         }
@@ -210,8 +233,12 @@ impl Entry {
             });
             return;
         }
-        if state.completed && state.actual != actual {
-            state.unsafe_reason = Some("Windows 回報多個不同的目的地");
+        if state.completed {
+            if state.actual != actual {
+                state.unsafe_reason = Some("Windows 回報多個不同的目的地");
+            }
+            // A duplicate notification must not replace the original stamp.
+            return;
         }
         state.completed = true;
         state.actual = actual;
@@ -222,6 +249,29 @@ impl Entry {
         } else if hr == COPYENGINE_S_KEEP_BOTH {
             state.flags |= TSF_RENAME_EXIST.0 as u32;
         }
+        // Freeze this item before the Shell advances to the next one. Any
+        // later merge/interruption may revoke the stamp, never refresh it.
+        let mut effect = Effect::success(self.source.clone(), state.actual.clone());
+        if self.block_reason(&state, false).is_none() {
+            let kind = match self.kind {
+                Kind::Copy => HistoryKind::Copy,
+                Kind::Move => HistoryKind::Move,
+                Kind::Recycle => HistoryKind::Recycle,
+                Kind::Rename => HistoryKind::Rename,
+                Kind::NewFolder => HistoryKind::Folder,
+            };
+            let proof = if self.kind == Kind::Copy {
+                if let Some(path) = &effect.target {
+                    state.created.observe(path);
+                }
+                Some(&state.created)
+            } else {
+                None
+            };
+            effect.capture(kind, proof);
+        }
+        state.created = Created::default();
+        state.effect = Some(effect);
     }
 
     fn block_reason(&self, state: &Observed, interrupted: bool) -> Option<&'static str> {
@@ -285,7 +335,7 @@ pub(super) fn finish(entries: Vec<Arc<Entry>>, result: &mut Result<String, Strin
     let effects: Vec<Effect> = entries
         .into_iter()
         .map(|entry| {
-            let state = entry.seen.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = entry.seen.lock().unwrap_or_else(|e| e.into_inner());
             if !state.completed {
                 let reason = state
                     .failure
@@ -295,7 +345,13 @@ pub(super) fn finish(entries: Vec<Arc<Entry>>, result: &mut Result<String, Strin
                 first_error.get_or_insert_with(|| reason.clone());
                 return Effect::failed(entry.source.clone(), entry.expected.clone(), reason);
             }
-            let effect = Effect::success(entry.source.clone(), state.actual.clone());
+            let effect = state.effect.take().unwrap_or_else(|| {
+                Effect::success(entry.source.clone(), state.actual.clone()).block(crate::tr!(
+                    "未記錄完成時的檔案身分。",
+                    "完了時のファイル識別情報がありません。",
+                    "No file identity was recorded at completion."
+                ).into())
+            });
             if let Some(reason) = entry.block_reason(&state, interrupted) {
                 effect.block(reason.into())
             } else {

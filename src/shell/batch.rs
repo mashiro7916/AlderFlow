@@ -246,7 +246,11 @@ fn move_without_replacing(source: &Path, target: &Path) -> windows::core::Result
     unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }
 }
 
-pub fn apply(changes: &mut [Change], completed: &mut usize) -> Result<String, String> {
+pub fn apply(
+    changes: &mut [Change],
+    progress: &super::FileProgress,
+    mut completed: impl FnMut(&Change, &Path),
+) -> Result<String, String> {
     check_batch(changes);
     let mut spellings = HashMap::new();
     for change in changes.iter_mut() {
@@ -274,6 +278,7 @@ pub fn apply(changes: &mut [Change], completed: &mut usize) -> Result<String, St
     }
     for (done, change) in changes.iter().filter(|change| change.changed).enumerate() {
         let target = change.source.with_file_name(&change.name);
+        progress.validate_path(&change.source)?;
         if let Err(err) = move_without_replacing(&change.source, &target) {
             return Err(crate::tf!(
                 "已重新命名 {done} 項，1 項失敗，另有 {} 項未執行。{} → {}：{err}",
@@ -284,7 +289,7 @@ pub fn apply(changes: &mut [Change], completed: &mut usize) -> Result<String, St
                 change.name,
             ));
         }
-        *completed += 1;
+        completed(change, &target);
     }
     Ok(crate::tf!(
         "已重新命名 {total} 項，{} 項維持原名",
