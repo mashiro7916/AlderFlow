@@ -10,6 +10,9 @@ internal static partial class Setup
 {
     static string InstallKey;
 
+    // The standalone helper has no setup wizard or language selection.
+    static string L(string zh, string ja, string en) { return zh; }
+
     static string GetValue(string key, string name)
     {
         using (var k = Registry.CurrentUser.OpenSubKey(key))

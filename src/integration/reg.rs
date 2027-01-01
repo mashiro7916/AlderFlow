@@ -79,7 +79,11 @@ fn status(code: WIN32_ERROR, path: &str) -> Result<()> {
         return Ok(());
     }
     let error = std::io::Error::from_raw_os_error(code.0 as i32);
-    Err(format!(r"無法存取 HKCU\{path}（{error}）"))
+    Err(crate::tf!(
+        r"無法存取 HKCU\{path}（{error}）",
+        r"HKCU\{path} にアクセスできません（{error}）。",
+        r"Cannot access HKCU\{path}. {error}"
+    ))
 }
 
 // Update only the uninstall entry belonging to this installed core.
@@ -280,8 +284,10 @@ fn owns_settings() -> Result<bool> {
 fn owner_conflict() -> Result<String> {
     let owner = Key::get(state(), "Owner")?.and_then(|v| v.text());
     Ok(match owner.filter(|s| !s.trim().is_empty()) {
-        Some(path) => format!(
-            "Windows 整合仍由其他位置管理。\n{path}\n\n請在該版本的「Windows 整合」按「還原整合前的設定」。"
+        Some(path) => crate::tf!(
+            "Windows 整合仍由其他位置管理。\n{path}\n\n請在該版本的「Windows 整合」按「還原整合前的設定」。",
+            "別の場所にある AlderFlow が Windows 連携を管理しています。\n{path}\n\nそちらの「Windows 連携」で設定を元に戻してください。",
+            "Windows integration is managed by another copy of AlderFlow.\n{path}\n\nOpen Windows integration in that copy and restore the previous settings."
         ),
         None => crate::tr!("舊版的 Windows 整合紀錄沒有程式位置，無法確認還原備份的歸屬。已保留原有設定。", "以前の Windows 連携にパスがなく、復元先を確認できません。元の設定を保持しました。", "An older Windows integration record has no application path. The existing settings were kept because backup ownership could not be determined.").into(),
     })
@@ -294,7 +300,12 @@ fn require_setup_launcher() -> Result<()> {
         .and_then(|v| v.text())
         .ok_or(crate::tr!("找不到本次安裝登記的 AlderFlow 啟動器。", "登録された AlderFlow ランチャーが見つかりません。", "The registered AlderFlow launcher could not be found."))?;
     if !matches_entry(&owner_path(&launcher))? {
-        return Err(format!("安裝登記的位置與目前啟動器不符。\n登記位置：{launcher}\n目前位置：{}", entry_path()?.display()));
+        return Err(crate::tf!(
+            "安裝登記的位置與目前啟動器不符。\n登記位置：{launcher}\n目前位置：{}",
+            "ランチャーの場所が登録先と一致しません。\n登録先：{launcher}\n現在の場所：{}",
+            "The launcher location does not match the installation record.\nRegistered location: {launcher}\nCurrent location: {}",
+            entry_path()?.display()
+        ));
     }
     if let Some(owner) = Key::get(state(), "Owner")? {
         let raw = owner.text().ok_or(crate::tr!("舊版整合的程式位置格式無效，已保留原有設定。", "以前の連携パスが無効です。元の設定を保持しました。", "The previous integration path is invalid. Existing settings were kept."))?;
@@ -443,8 +454,10 @@ impl Edits {
                 && current.as_ref().is_some_and(|v| !legacy_command(path, v))
             {
                 if wanted.is_some() {
-                    return Err(format!(
-                        "另一個程式正在使用 AlderFlow 的整合命令，已保留原有設定。\nHKCU\\{path} {name}"
+                    return Err(crate::tf!(
+                        "另一個程式正在使用 AlderFlow 的整合命令，已保留原有設定。\nHKCU\\{path} {name}",
+                        "別のアプリが AlderFlow の連携コマンドを使用中です。元の設定を保持しました。\nHKCU\\{path} {name}",
+                        "Another app is using the AlderFlow integration command. Existing settings were kept.\nHKCU\\{path} {name}"
                     ));
                 }
                 return Ok(());
@@ -461,8 +474,10 @@ impl Edits {
                 // ownership without reverting their change. An unrelated Apply
                 // must not silently reclaim it either.
                 if wanted.is_some() {
-                    return Err(format!(
-                        r"HKCU\{path} 已由其他程式變更，請先關閉並套用對應的整合選項"
+                    return Err(crate::tf!(
+                        r"HKCU\{path} 已由其他程式變更，請先關閉並套用對應的整合選項",
+                        r"別のアプリが HKCU\{path} を変更しました。該当する連携オプションをオフにして設定を適用してください。",
+                        r"Another app changed HKCU\{path}. Turn off the corresponding integration option and apply the change first."
                     ));
                 }
                 return Ok(());
@@ -517,7 +532,11 @@ impl Edits {
                 (&action, "DelegateExecute"),
             ] {
                 if Key::get(key, name)?.is_some() {
-                    return Err(format!(r"HKCU\{key} 已有其他處理程式，已取消變更"));
+                    return Err(crate::tf!(
+                        r"HKCU\{key} 已有其他處理程式，已取消變更",
+                        r"HKCU\{key} には別のハンドラーが登録されているため、変更を中止しました。",
+                        r"Another handler is already registered at HKCU\{key}. Changes cancelled."
+                    ));
                 }
             }
         }
