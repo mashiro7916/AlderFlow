@@ -9,6 +9,35 @@ using Microsoft.Win32;
 #if UNINSTALL
 internal static partial class Setup
 {
+    // A damaged or missing session must not prevent removal. Only consult the
+    // installed profile and fall back to Windows if it has no usable language.
+    static void LoadInstalledLanguage()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (String.IsNullOrEmpty(local) || !Path.IsPathRooted(local)) return;
+        string profile = Path.Combine(local, "AlderFlow");
+        foreach (string name in new[] { "session.json", "session.json.bak" }) {
+            try {
+                string path = Path.Combine(profile, name);
+                if (!DataDirectory(profile) || !DataFile(path) || new FileInfo(path).Length > 8388608) continue;
+                var json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 8388608 };
+                var session = json.DeserializeObject(File.ReadAllText(path)) as Dictionary<string, object>;
+                object value;
+                if (session == null || !session.TryGetValue("prefs", out value)) continue;
+                var prefs = value as Dictionary<string, object>;
+                if (prefs == null || !prefs.TryGetValue("language", out value)) continue;
+                string code = value as string;
+                if (code == "zh-TW" || code == "ja" || code == "en") {
+                    language = code;
+                    return;
+                }
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            } catch (ArgumentException) {
+            } catch (InvalidOperationException) { }
+        }
+    }
+
     // The downloaded copy and the installed copy both target the same
     // per-user registration. No folder is supplied on the command line.
     static string RemovalFolder()
@@ -25,7 +54,9 @@ internal static partial class Setup
             string path = Path.Combine(folder, relative);
             if ((Directory.Exists(path) || File.Exists(path)) &&
                 (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("安裝位置包含連結，無法安全辨識要移除的程式。未移除任何檔案。");
+                throw new IOException(L("安裝位置包含連結，無法安全辨識要移除的程式。未移除任何檔案。",
+                "インストール先にリンクが含まれるため、削除するアプリを特定できません。ファイルは削除されていません。",
+                "The installation path contains a link. No files were removed because the application could not be identified safely."));
         }
         return folder;
     }
@@ -38,7 +69,9 @@ internal static partial class Setup
                     FreeToChange(Path.Combine(folder, file));
                 return true;
             } catch (IOException ex) {
-                if (MessageBox.Show(ex.Message, "請先結束 AlderFlow",
+                if (MessageBox.Show(ex.Message, L("請先結束 AlderFlow",
+                "先に AlderFlow を終了してください",
+                "Quit AlderFlow first"),
                     MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry)
                     return false;
             }
@@ -56,7 +89,9 @@ internal static partial class Setup
             catch (DirectoryNotFoundException) { return false; }
             catch (FileNotFoundException) { return false; }
             if ((attr & FileAttributes.ReparsePoint) != 0 || (attr & FileAttributes.Directory) == 0)
-                throw new IOException("解除安裝不會透過連結刪除資料。請檢查此位置後重試。\n" + part.FullName);
+                throw new IOException(L("解除安裝不會透過連結刪除資料。請檢查此位置後重試。\n",
+                "リンクを経由してデータは削除できません。次の場所を確認して再試行してください。\n",
+                "The uninstaller cannot delete data through links. Check this location and try again.\n") + part.FullName);
         }
         return true;
     }
@@ -68,7 +103,9 @@ internal static partial class Setup
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
         if ((attr & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-            throw new IOException("資料檔位置是資料夾或連結，已停止清除。\n" + path);
+            throw new IOException(L("資料檔位置是資料夾或連結，已停止清除。\n",
+                "データファイルの場所がフォルダーまたはリンクのため、削除を停止しました。\n",
+                "Cleanup stopped because this data file is a folder or a link.\n") + path);
         return true;
     }
 
@@ -131,10 +168,14 @@ internal static partial class Setup
         string path = value as string;
         if (String.IsNullOrWhiteSpace(path)) return;
         if (!Regex.IsMatch(path, @"^[A-Za-z]:[\\/]") || path.IndexOf(':', 2) >= 0)
-            throw new IOException("無法安全辨識自訂索引位置，請先在空間分析設定中修正。\n" + path);
+            throw new IOException(L("無法安全辨識自訂索引位置，請先在空間分析設定中修正。\n",
+                "カスタムインデックスの場所を確認できません。ディスク使用量の設定で修正してください。\n",
+                "The custom index location could not be verified. Correct it in Disk usage settings first.\n") + path);
         string full = Path.GetFullPath(path);
         if (!Directory.Exists(Path.GetPathRoot(full)))
-            throw new IOException("自訂索引所在的磁碟目前無法使用。請接回後再解除安裝。\n" + full);
+            throw new IOException(L("自訂索引所在的磁碟目前無法使用。請接回後再解除安裝。\n",
+                "カスタムインデックスのドライブを接続してからアンインストールしてください。\n",
+                "The custom index drive is unavailable. Reconnect it before uninstalling.\n") + full);
         parents.Add(full);
     }
 
@@ -142,19 +183,34 @@ internal static partial class Setup
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (String.IsNullOrEmpty(local) || !Path.IsPathRooted(local))
-            throw new IOException("無法取得安裝版個人設定的儲存位置。");
+            throw new IOException(L("無法取得安裝版個人設定的儲存位置。",
+                "インストール版の設定の保存先を取得できません。",
+                "Could not locate the installed profile."));
         string profile = Path.Combine(local, "AlderFlow");
         if (!DataDirectory(profile)) return;
         string config = Path.Combine(profile, "space.json");
         var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (DataFile(config)) {
+        // Use the same recovery copy as the app when the primary is damaged.
+        foreach (string location in new[] { config, config + ".bak" }) {
+            if (!DataFile(location)) continue;
             var json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
-            var options = json.DeserializeObject(File.ReadAllText(config)) as Dictionary<string, object>;
+            Dictionary<string, object> options;
+            try {
+                options = json.DeserializeObject(File.ReadAllText(location)) as Dictionary<string, object>;
+                if (options == null) throw new ArgumentException(L("空間索引設定損毀。", "インデックス設定が破損しています。", "Index settings are damaged."));
+            } catch (ArgumentException) {
+                if (location != config || !DataFile(config + ".bak")) throw;
+                continue;
+            } catch (InvalidOperationException) {
+                if (location != config || !DataFile(config + ".bak")) throw;
+                continue;
+            }
             object value;
-            if (options != null && options.TryGetValue("location", out value))
+            if (options.TryGetValue("location", out value))
                 RememberCustomIndex(parents, value);
-            if (options != null && options.TryGetValue("previous_index_locations", out value) && value is object[])
+            if (options.TryGetValue("previous_index_locations", out value) && value is object[])
                 foreach (object prior in (object[])value) RememberCustomIndex(parents, prior);
+            break;
         }
         // Keep space.json until every referenced index has been processed, so
         // a locked file can be retried without losing its storage location.
@@ -164,19 +220,13 @@ internal static partial class Setup
         DeleteGenerated(Path.Combine(profile, "history"), @"^[0-9]+\.(?:json|[0-9]+\.tmp)$");
         DeleteGenerated(Path.Combine(profile, "Exports"), @"^AlderFlow-重複比對-[0-9]+-[0-9]{2,}\.csv$");
         DeleteGenerated(profile, @"^(?:session|space|tags|workspaces)\.[0-9]+\.tmp$");
+        DeleteDataFile(Path.Combine(profile, "session.json.bak"));
         DeleteDataFile(Path.Combine(profile, "session.json"));
         DeleteDataFile(Path.Combine(profile, "tags.json"));
         DeleteDataFile(Path.Combine(profile, "workspaces.json"));
         DeleteDataFile(config);
+        DeleteDataFile(config + ".bak");
         RemoveEmpty(profile);
-    }
-
-    static void RemoveEmptyKey(string name)
-    {
-        using (var key = Registry.CurrentUser.OpenSubKey(name)) {
-            if (key == null || key.ValueCount != 0 || key.SubKeyCount != 0) return;
-        }
-        Registry.CurrentUser.DeleteSubKey(name, false);
     }
 
     // Only the short-lived copy made below needs a process to outlive it.
@@ -201,8 +251,12 @@ internal static partial class Setup
     {
         string folder = RemovalFolder();
         if (folder == null) {
-            MessageBox.Show("此帳號找不到完整的 AlderFlow 安裝紀錄，沒有移除任何檔案。\n\n此工具只適用於安裝版，不會移除開發版或攜帶版。",
-                "找不到 AlderFlow 安裝版", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(L("此帳號找不到完整的 AlderFlow 安裝紀錄，沒有移除任何檔案。\n\n此工具只適用於安裝版，不會移除開發版或攜帶版。",
+                "このアカウントで AlderFlow の完全なインストール記録が見つかりません。ファイルは削除されていません。\n\nこのツールでは開発版とポータブル版は削除されません。",
+                "No complete installation record was found for this account. No files were removed.\n\nThis tool removes only the installed edition. Development and portable copies are unaffected."),
+                L("找不到 AlderFlow 安裝版",
+                "インストール版が見つかりません",
+                "AlderFlow installation not found"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
         }
 
@@ -226,33 +280,58 @@ internal static partial class Setup
             catch (ArgumentException) { }
         }
 
-        if (MessageBox.Show("要解除安裝 AlderFlow 嗎？\n\n" + folder +
-            "\n\n將移除安裝版、捷徑及本次安裝的右鍵套件，並還原 Windows 整合。移除專用憑證時可能需要管理員核准。" +
-            "\n\n將永久刪除本帳號的安裝版設定、操作與復原紀錄、預設及已記錄的自訂索引、快照、快取，以及程式資料目錄內產生的比對報表。" +
-            "\n\n清除後無法再從時間軸復原操作。你瀏覽和索引的原始檔案、開發版及攜帶版資料不受影響。",
-            "解除安裝 AlderFlow", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+        string question = L("要解除安裝 AlderFlow 嗎？", "AlderFlow をアンインストールしますか？", "Uninstall AlderFlow?");
+        string removal = L(
+            "將移除安裝版、捷徑及本次安裝的右鍵套件，並還原 Windows 整合。移除專用憑證可能需要管理員核准。",
+            "インストール版、ショートカット、今回追加した右クリックメニューを削除し、Windows 連携を元に戻します。証明書の削除には管理者の承認が必要な場合があります。",
+            "This removes the installed app, its shortcuts and context menu, and restores its Windows integration. Certificate removal may need administrator approval.");
+        string dataLoss = L(
+            "將永久刪除本帳號的安裝版設定與備份、操作與復原紀錄、預設及已記錄的自訂索引、快照、快取和程式資料夾內產生的比對報表。",
+            "このアカウントのインストール版の設定とバックアップ、操作と取り消しの履歴、既定および登録済みのカスタムインデックス、スナップショット、キャッシュ、アプリのデータフォルダー内の比較レポートを完全に削除します。",
+            "This permanently deletes this account’s installed settings and backups, operation and undo history, default and recorded custom indexes, snapshots, cache and generated comparison reports in the app data folder.");
+        string consequences = L(
+            "清除後無法再從時間軸復原操作。原始檔案、開發版及攜帶版資料不受影響。",
+            "タイムラインから操作を取り消せなくなります。元のファイル、開発版とポータブル版のデータには影響しません。",
+            "You will lose the ability to undo these operations from the timeline. Your original files and the data of development and portable copies are unaffected.");
+        if (MessageBox.Show(String.Join("\n\n", question, folder, removal, dataLoss, consequences),
+            L("解除安裝 AlderFlow", "AlderFlow のアンインストール", "Uninstall AlderFlow"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
 
         if (!RequireClosed(folder)) return 2;
         string target = Path.Combine(folder, Entry);
         string core = Path.Combine(folder, App);
-        if (Same(GetValue(IntegrationKey, "Owner"), target)) {
-            if (!File.Exists(core)) throw new IOException("找不到主程式。請先用安裝程式修復，再解除安裝以還原 Windows 整合設定。");
+        // The installed engine resolves both legacy and current paths under the
+        // integration mutex. An unrelated owner is a no-op, including aliases.
+        if (!String.IsNullOrWhiteSpace(GetValue(IntegrationKey, "Owner"))) {
+            if (!File.Exists(core)) throw new IOException(L("找不到主程式。請先用安裝程式修復，再解除安裝以還原 Windows 整合設定。",
+                "アプリ本体が見つかりません。セットアップで修復してから、再度アンインストールして Windows 連携を元に戻してください。",
+                "The app is missing. Run setup to repair it, then uninstall again to restore Windows integration."));
             if (!Runtime()) return 2;
-            if (!Same(RemovalFolder(), folder)) throw new IOException("安裝位置已變更，請重新執行解除安裝程式。");
-            using (var process = Process.Start(new ProcessStartInfo(core, "--uninstall-restore")
-                { UseShellExecute = false, WorkingDirectory = folder })) {
+            if (!Same(RemovalFolder(), folder)) throw new IOException(L("安裝位置已變更，請重新執行解除安裝程式。",
+                "インストール先が変更されました。アンインストーラーを再実行してください。",
+                "The installation location changed. Run the uninstaller again."));
+            var info = new ProcessStartInfo(core, "--uninstall-restore")
+                { UseShellExecute = false, WorkingDirectory = folder };
+            info.EnvironmentVariables["ALDERFLOW_SETUP_LANGUAGE"] = language;
+            using (var process = Process.Start(info)) {
                 process.WaitForExit();
-                if (process.ExitCode != 0 || Same(GetValue(IntegrationKey, "Owner"), target))
-                    throw new IOException("無法還原 Windows 整合，已保留程式。請從安裝版的「Windows 整合」還原設定後重試。");
+                if (process.ExitCode != 0 || MatchesIntegrationOwner(folder, GetValue(IntegrationKey, "Owner")))
+                    throw new IOException(L("無法還原 Windows 整合，已保留程式。請從安裝版的「Windows 整合」還原設定後重試。",
+                "Windows 連携を元に戻せなかったため、アプリを保持しました。インストール版の「Windows 連携」で設定を元に戻してから再試行してください。",
+                "Windows integration could not be restored. The app was kept. Restore the settings in Windows integration in the installed app and try again."));
             }
         }
-        if (!Same(RemovalFolder(), folder)) throw new IOException("安裝位置已變更，請重新執行解除安裝程式。");
-        RemoveMenu();
+        if (!Same(RemovalFolder(), folder)) throw new IOException(L("安裝位置已變更，請重新執行解除安裝程式。",
+                "インストール先が変更されました。アンインストーラーを再実行してください。",
+                "The installation location changed. Run the uninstaller again."));
+        if (String.IsNullOrWhiteSpace(GetValue(IntegrationKey, "Owner"))) RemoveMenu();
+        bool retainedTrust = HasManagedTrust();
         try {
             ClearInstalledProfile();
         } catch (Exception ex) {
-            throw new IOException("安裝版資料尚未清除完成，已保留程式供你重試。\n\n" + ex.Message, ex);
+            throw new IOException(L("安裝版資料尚未清除完成，已保留程式供你重試。\n\n",
+                "インストール版のデータをすべて削除できませんでした。再試行できるようアプリを保持しました。\n\n",
+                "Some installed data could not be removed. The application was kept so you can retry.\n\n") + ex.Message, ex);
         }
         Link(Start, target, false);
         Link(Desktop, target, false);
@@ -263,14 +342,27 @@ internal static partial class Setup
         using (var key = Registry.CurrentUser.OpenSubKey(InstallKey, true)) {
             if (key != null) key.DeleteValue("Launcher", false);
         }
-        Registry.CurrentUser.DeleteSubKey(RemoveKey, false);
+        using (var key = Registry.CurrentUser.OpenSubKey(RemoveKey, true)) {
+            if (key != null && Same(key.GetValue("InstallLocation") as string, folder))
+                foreach (string name in new[] { "DisplayName", "DisplayVersion", "Publisher", "DisplayIcon",
+                    "InstallLocation", "UninstallString", "NoModify", "NoRepair" })
+                    key.DeleteValue(name, false);
+        }
+        RemoveEmptyKey(RemoveKey);
         RemoveEmptyKey(IntegrationKey);
         RemoveEmptyKey(InstallKey);
         RemoveEmptyKey(@"Software\AlderFlow");
         RemoveEmpty(Path.Combine(folder, "app"));
         RemoveEmpty(folder);
-        MessageBox.Show("已解除安裝 AlderFlow，並清除本帳號的安裝版設定、操作紀錄、已記錄的空間索引和快取。",
-            "解除安裝完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        string result = L("已解除安裝 AlderFlow，並清除本帳號的安裝版設定、操作紀錄、已記錄的索引和快取。",
+            "AlderFlow をアンインストールし、このアカウントのインストール版の設定、操作履歴、登録済みのインデックス、キャッシュを削除しました。",
+            "AlderFlow was uninstalled. The installed settings, operation history, recorded indexes and cache for this account were removed.");
+        if (retainedTrust) result += "\n\n" + L(
+            "已保留仍在使用或由其他版本簽署的右鍵選單憑證與管理紀錄。只有相符的版本能安全移除。",
+            "別のバージョンの証明書、または使用中の証明書とその管理記録を保持しました。対応するバージョンでのみ安全に削除できます。",
+            "One or more context menu certificates are still in use or belong to another build. Their records were kept so a matching build can safely remove them.");
+        MessageBox.Show(result, L("解除安裝完成", "アンインストール完了", "Uninstall complete"),
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 }

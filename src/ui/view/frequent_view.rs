@@ -26,7 +26,7 @@ fn heading(id: &'static str, label: &'static str, note: &'static str) -> Statefu
 
 fn row_button(id: &'static str, glyph: &'static str, label: &'static str, color: u32) -> Stateful<Div> {
     line()
-        .id(id)
+        .id(id).keyboard_button()
         .size(px(32.))
         .flex_shrink_0()
         .justify_center()
@@ -95,7 +95,7 @@ impl Browser {
             .hover(|d| d.bg(rgb(HOVER)))
             .child(
                 line()
-                    .id("open")
+                    .id("open").keyboard_button()
                     .flex_1()
                     .min_w_0()
                     .h_full()

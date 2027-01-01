@@ -49,6 +49,15 @@ internal static partial class Setup
         return language == "zh-TW" ? zh : language == "ja" ? ja : en;
     }
 
+    [DllImport("kernel32.dll")] static extern ushort SetThreadUILanguage(ushort languageId);
+
+    static void ApplyDialogLanguage()
+    {
+        var culture = System.Globalization.CultureInfo.GetCultureInfo(L("zh-TW", "ja-JP", "en-US"));
+        System.Threading.Thread.CurrentThread.CurrentUICulture = culture;
+        SetThreadUILanguage((ushort)culture.LCID);
+    }
+
     static bool Runtime()
     {
         bool first = true;
@@ -83,6 +92,24 @@ internal static partial class Setup
     }
 
     static bool Same(string a, string b) { return String.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+    // Match current and pre-launcher owners. The engine additionally resolves
+    // filesystem aliases under its integration mutex before making any edits.
+    static bool MatchesIntegrationOwner(string folder, string owner)
+    {
+        if (folder == null || String.IsNullOrWhiteSpace(owner)) return false;
+        owner = owner.Trim().Trim('"').Replace('/', '\\');
+        if (owner.StartsWith(@"\\?\", StringComparison.Ordinal)) owner = owner.Substring(4);
+        return Same(owner, Path.Combine(folder, Entry)) || Same(owner, Path.Combine(folder, App));
+    }
+
+    static void RemoveEmptyKey(string name)
+    {
+        using (var key = Registry.CurrentUser.OpenSubKey(name)) {
+            if (key == null || key.ValueCount != 0 || key.SubKeyCount != 0) return;
+        }
+        Registry.CurrentUser.DeleteSubKey(name, false);
+    }
 
     static bool Tagged(string folder)
     {
@@ -143,6 +170,8 @@ internal static partial class Setup
         try {
 #if UNINSTALL
             if (args.Length == 1 && args[0] == TrustRemove) return ChangeMenuTrust(false);
+            LoadInstalledLanguage();
+            ApplyDialogLanguage();
             return Uninstall(args);
 #else
             if (args.Length == 1 && args[0] == TrustAdd) return ChangeMenuTrust(true);
@@ -198,22 +227,67 @@ internal static partial class Setup
         return folder;
     }
 
-    static void Register(string folder)
+    // Record just the values touched by this deployment, including their
+    // original registry types. Never roll back a different writer's changes.
+    sealed class Registration
     {
-        string target = Path.Combine(folder, Entry);
-        using (var key = Registry.CurrentUser.CreateSubKey(RemoveKey)) {
-            key.SetValue("DisplayName", "AlderFlow");
-            var version = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
-                Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute));
-            key.SetValue("DisplayVersion", version.InformationalVersion);
-            key.SetValue("Publisher", "AlderFlow");
-            key.SetValue("DisplayIcon", "\"" + target + "\",0");
-            key.SetValue("InstallLocation", folder);
-            key.SetValue("UninstallString", "\"" + Path.Combine(folder, Remove) + "\"");
-            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
-            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        readonly System.Collections.Generic.Stack<Action> undo = new System.Collections.Generic.Stack<Action>();
+
+        RegistryKey Open(string path)
+        {
+            RegistryKey key = Registry.CurrentUser.OpenSubKey(path, true);
+            if (key != null) return key;
+            key = Registry.CurrentUser.CreateSubKey(path);
+            undo.Push(delegate { RemoveEmptyKey(path); });
+            return key;
         }
-        using (var key = Registry.CurrentUser.CreateSubKey(InstallKey)) key.SetValue("Launcher", target, RegistryValueKind.String);
+
+        void Write(RegistryKey key, string path, string name, object next, RegistryValueKind kind)
+        {
+            object old = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            RegistryValueKind oldKind = old == null ? RegistryValueKind.Unknown : key.GetValueKind(name);
+            if (oldKind == kind && Object.Equals(old, next)) return;
+            undo.Push(delegate {
+                using (var current = Registry.CurrentUser.OpenSubKey(path, true)) {
+                    if (current == null ||
+                        !Object.Equals(current.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), next) ||
+                        current.GetValueKind(name) != kind) return;
+                    if (old == null) current.DeleteValue(name, false);
+                    else current.SetValue(name, old, oldKind);
+                }
+            });
+            key.SetValue(name, next, kind);
+        }
+
+        internal void Register(string folder)
+        {
+            string target = Path.Combine(folder, Entry);
+            using (var key = Open(RemoveKey)) {
+                var version = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                    Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute));
+                Write(key, RemoveKey, "DisplayName", "AlderFlow", RegistryValueKind.String);
+                Write(key, RemoveKey, "DisplayVersion", version.InformationalVersion, RegistryValueKind.String);
+                Write(key, RemoveKey, "Publisher", "AlderFlow", RegistryValueKind.String);
+                Write(key, RemoveKey, "DisplayIcon", "\"" + target + "\",0", RegistryValueKind.String);
+                Write(key, RemoveKey, "InstallLocation", folder, RegistryValueKind.String);
+                Write(key, RemoveKey, "UninstallString", "\"" + Path.Combine(folder, Remove) + "\"", RegistryValueKind.String);
+                Write(key, RemoveKey, "NoModify", 1, RegistryValueKind.DWord);
+                Write(key, RemoveKey, "NoRepair", 1, RegistryValueKind.DWord);
+            }
+            using (var key = Open(InstallKey)) Write(key, InstallKey, "Launcher", target, RegistryValueKind.String);
+        }
+
+        internal void Rollback()
+        {
+            Exception first = null;
+            while (undo.Count > 0) {
+                try { undo.Pop()(); }
+                catch (Exception ex) { if (first == null) first = ex; }
+            }
+            if (first != null) throw new IOException(L("部分安裝登錄資訊無法還原。請重新執行安裝程式。",
+                "インストール情報の一部を復元できませんでした。セットアップを再実行してください。",
+                "Some installation details could not be restored. Run setup again.") + "\n\n" + first.Message, first);
+        }
     }
 
     static void Deploy(string folder, bool existing, string options)
@@ -225,6 +299,7 @@ internal static partial class Setup
         Directory.CreateDirectory(temp);
         int count = 0;
         bool installed = false;
+        var registration = new Registration();
         try {
             Extract("core.gz", Path.Combine(temp, "0"));
             Extract("entry.gz", Path.Combine(temp, "1"));
@@ -237,25 +312,22 @@ internal static partial class Setup
                 count = i + 1;
                 File.Move(Path.Combine(temp, i.ToString()), path);
             }
-            Register(folder);
+            registration.Register(folder);
             // A fresh independent install has no integration work. An update
             // must still undo this installation's previous settings.
             if (existing || options != Wizard.Independent || GetValue(IntegrationKey, "Owner") != null)
                 ApplyIntegration(folder, options);
             installed = true;
         } catch {
-            for (int i = count - 1; i >= 0; --i) {
-                string path = Path.Combine(folder, files[i]);
-                string old = Path.Combine(temp, "old" + i);
-                if (!File.Exists(Path.Combine(temp, i.ToString()))) File.Delete(path);
-                if (File.Exists(old)) File.Move(old, path);
-            }
-            if (!existing && Same(GetValue(RemoveKey, "InstallLocation"), folder)) {
-                if (Same(GetValue(InstallKey, "Launcher"), Path.Combine(folder, Entry))) {
-                    using (var key = Registry.CurrentUser.OpenSubKey(InstallKey, true))
-                        if (key != null) key.DeleteValue("Launcher", false);
+            try {
+                for (int i = count - 1; i >= 0; --i) {
+                    string path = Path.Combine(folder, files[i]);
+                    string old = Path.Combine(temp, "old" + i);
+                    if (!File.Exists(Path.Combine(temp, i.ToString()))) File.Delete(path);
+                    if (File.Exists(old)) File.Move(old, path);
                 }
-                Registry.CurrentUser.DeleteSubKey(RemoveKey, false);
+            } finally {
+                registration.Rollback();
             }
             throw;
         } finally {
@@ -274,10 +346,7 @@ internal static partial class Setup
 
     static string InitialOptions(string previous)
     {
-        if (previous == null) return Wizard.Independent;
-        string owner = (GetValue(IntegrationKey, "Owner") ?? "").Trim().Trim('"').Replace('/', '\\');
-        if (owner.StartsWith(@"\\?\", StringComparison.Ordinal)) owner = owner.Substring(4);
-        if (!Same(owner, Path.Combine(previous, Entry)) && !Same(owner, Path.Combine(previous, App)))
+        if (!MatchesIntegrationOwner(previous, GetValue(IntegrationKey, "Owner")))
             return Wizard.Independent;
         string json = GetValue(IntegrationKey, "Options");
         if (String.IsNullOrEmpty(json)) return Wizard.Independent;

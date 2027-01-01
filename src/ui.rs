@@ -32,6 +32,7 @@ use std::{
 use theme::Theme;
 mod compare_panel;
 mod jobs;
+mod scheduler;
 mod search_controller;
 mod space_app;
 use space_app::{Page as SpacePage, SpacePanel};
@@ -228,9 +229,11 @@ struct Browser {
     failed: bool,
     pending: usize,
     queue: file_worker::WorkQueue,
+    keyboard_nav: view::KeyboardNav,
     jobs: jobs::Jobs,
     jobs_open: bool,
     job_generation: u64,
+    progress_watch: bool,
     more_open: bool,
     drag_scroll: Option<(usize, Pixels, f32)>,
     file_drag: view::drag_drop::DragSession,
@@ -242,7 +245,7 @@ impl Browser {
     fn new(panels: [Pane; 2], places: Places, s: Session, win: &mut Window, cx: &mut Cx) -> Self {
         let focus = cx.focus_handle();
         focus.focus(win, cx);
-        let input = cx.new(|cx| Input::new(String::new(), String::new(), cx));
+        let input = cx.new(|cx| Input::new(String::new(), String::new(), cx).dialog_field());
         cx.subscribe_in(&input, win, |this, _, event, win, cx| match event {
             InputEvent::Submit => this.submit(win, cx),
             InputEvent::Cancel => this.dismiss(win, cx),
@@ -302,7 +305,23 @@ impl Browser {
             })
             .unwrap_or(true)
         });
-        cx.observe_self(|this, _| this.sync_shell_location()).detach();
+        cx.observe_self(|this, cx| {
+            this.sync_shell_location();
+            // The jobs popover owns its own timer. Refresh the compact status
+            // only while a file operation is pending outside that popover.
+            if this.pending == 0 || this.progress_watch || this.jobs_open { return; }
+            this.progress_watch = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                    if !this.update(cx, |this, cx| {
+                        this.progress_watch = this.pending > 0 && !this.jobs_open;
+                        cx.notify();
+                        this.progress_watch
+                    }).unwrap_or(false) { break; }
+                }
+            }).detach();
+        }).detach();
         let mut this = Self {
             shell: crate::integration::shell_window::Binding::new(integration_ui::window_id(win)),
             route_generation: 0,
@@ -348,15 +367,18 @@ impl Browser {
             failed: false,
             pending: 0,
             queue: tx,
+            keyboard_nav: Default::default(),
             jobs: jobs::Jobs::default(),
             jobs_open: false,
             job_generation: 0,
+            progress_watch: false,
             more_open: false,
             drag_scroll: None,
             file_drag: Default::default(),
             tree_dock: view::folder_tree::Dock::new(win, cx),
             marquee: None,
         };
+        if let Some(warning) = s.recovery { this.error(warning); }
         this.restore_tree(s.tree, cx);
         this.bind_space(win, cx);
         this.devices(cx);

@@ -293,9 +293,9 @@ fn owner_conflict() -> Result<String> {
     })
 }
 
-// Only the registered installer may migrate an unowned pre-split profile.
-// Ownership is checked under the integration mutex, before staging any writes.
-fn require_setup_launcher() -> Result<()> {
+// Both setup and removal must be running the registered installed copy.
+// Verify under the integration mutex before staging any registry writes.
+fn require_registered_launcher() -> Result<()> {
     let launcher = Key::get(r"Software\AlderFlow\Install", "Launcher")?
         .and_then(|v| v.text())
         .ok_or(crate::tr!("找不到本次安裝登記的 AlderFlow 啟動器。", "登録された AlderFlow ランチャーが見つかりません。", "The registered AlderFlow launcher could not be found."))?;
@@ -307,6 +307,12 @@ fn require_setup_launcher() -> Result<()> {
             entry_path()?.display()
         ));
     }
+    Ok(())
+}
+
+// Only setup may migrate an unowned pre-split profile.
+fn require_setup_launcher() -> Result<()> {
+    require_registered_launcher()?;
     if let Some(owner) = Key::get(state(), "Owner")? {
         let raw = owner.text().ok_or(crate::tr!("舊版整合的程式位置格式無效，已保留原有設定。", "以前の連携パスが無効です。元の設定を保持しました。", "The previous integration path is invalid. Existing settings were kept."))?;
         if !raw.trim().is_empty() {
@@ -581,7 +587,7 @@ impl Edits {
             self.verb(
                 class,
                 "AlderFlow.Open",
-                "使用 AlderFlow 開啟",
+                crate::tr!("使用 AlderFlow 開啟", "AlderFlow で開く", "Open with AlderFlow"),
                 (default || context).then_some(cmd.as_str()),
                 default,
                 None,
@@ -591,7 +597,7 @@ impl Edits {
         self.verb(
             r"Directory\Background",
             "AlderFlow.Open",
-            "使用 AlderFlow 開啟此資料夾",
+            crate::tr!("使用 AlderFlow 開啟此資料夾", "このフォルダーを AlderFlow で開く", "Open this folder with AlderFlow"),
             context.then_some(cmd.as_str()),
             false,
             None,
@@ -603,7 +609,7 @@ impl Edits {
         self.verb(
             "*",
             "AlderFlow.Locate",
-            "在 AlderFlow 中顯示檔案位置",
+            crate::tr!("在 AlderFlow 中顯示檔案位置", "AlderFlow でファイルの場所を開く", "Show file location in AlderFlow"),
             context.then_some(cmd.as_str()),
             false,
             Some(r#"NOT System.FileExtension:=".lnk""#),
@@ -612,7 +618,7 @@ impl Edits {
         self.verb(
             r"SystemFileAssociations\.lnk",
             "AlderFlow.Locate",
-            "在 AlderFlow 中顯示目標位置",
+            crate::tr!("在 AlderFlow 中顯示目標位置", "AlderFlow でリンク先を開く", "Show shortcut target in AlderFlow"),
             context.then_some(cmd.as_str()),
             false,
             None,
@@ -711,7 +717,7 @@ impl Edits {
                 return Err(crate::tf!("{reason}，已回復本次變更。", "{reason} 今回の変更を元に戻しました。", "{reason} Changes rolled back."));
             }
             return Err(crate::tf!("{reason}，部分項目未能回復，已保留復原資料。{}", "{reason} 一部の変更を元に戻せないため、復元データを保持しました。{}", "{reason} Some changes could not be reversed. Recovery data was kept. {}",
-                errors.join("、")
+                errors.join(crate::tr!("、", "、", ", "))
             ));
         }
         Ok(self.shell_changed)
@@ -756,6 +762,9 @@ fn update(mut next: Option<&Options>, source: Source) -> Result<()> {
         return Err(crate::tr!("其他視窗正在調整 Windows 整合設定，請稍後再試。", "別のウィンドウで Windows 連携を変更中です。後でもう一度お試しください。", "Another window is updating Windows integration. Try again later.").into());
     }
     let lock = Guard(handle);
+    if matches!(source, Source::Uninstall) {
+        require_registered_launcher()?;
+    }
     let owned = owns_settings()?;
     let from_setup = matches!(source, Source::Setup);
     let independent = from_setup && next == Some(&Options::default());
@@ -806,5 +815,12 @@ pub fn restore() -> Result<()> {
 }
 
 pub fn restore_installed() -> Result<()> {
+    if !crate::storage::installed() || crate::storage::portable() {
+        return Err(crate::tr!(
+            "只有安裝版能在解除安裝時還原 Windows 整合。",
+            "アンインストール時に Windows 連携を元に戻せるのはインストール版のみです。",
+            "Only the installed edition can restore Windows integration during uninstall."
+        ).into());
+    }
     update(None, Source::Uninstall)
 }

@@ -22,6 +22,10 @@ pub struct FileProgress {
 }
 
 impl FileProgress {
+    pub(crate) fn source_tag_key(&self, path: &Path) -> Option<(u64, [u8; 16], u64)> {
+        self.guards.as_ref()?.source_tag_key(path)
+    }
+
     pub(crate) fn guarded(guards: Arc<Guards>) -> Self {
         Self { guards: Some(guards), ..Self::default() }
     }

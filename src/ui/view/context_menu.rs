@@ -1,7 +1,7 @@
 use super::*;
 
 impl Browser {
-    pub(super) fn popup(&self, at: Point<Pixels>, bounds: Size<Pixels>, cx: &Cx) -> Div {
+    fn menu_groups(&self) -> Vec<Vec<Cmd>> {
         use Cmd::*;
         let in_archive = self.tab().archive.is_some();
         let context = self.menu.as_ref().filter(|_| !self.more_open);
@@ -44,15 +44,92 @@ impl Browser {
             CopyTree | EditTags | BrowseTags | FlatFolder | ToggleFrequent | Extract | QueryLocks | NewFromSelection => self.can(*c),
             _ => true,
         };
-        let groups: Vec<Vec<_>> = groups
+        groups
             .iter()
             .map(|g| g.iter().copied().filter(visible).collect::<Vec<_>>())
             .filter(|g| !g.is_empty())
-            .collect();
+            .collect()
+    }
+
+    pub(in crate::ui) fn keyboard_menu(&mut self, w: &mut Window, cx: &mut Cx) {
+        let tab = self.tab();
+        let index = tab.cursor.filter(|i| tab.selected.contains(i)).or_else(|| tab.selected.first().copied());
+        let folder = if tab.selected.is_empty() {
+            Some(tab.path.clone())
+        } else {
+            index.and_then(|i| tab.entries.get(i)).filter(|e| e.dir).map(|e| e.path.clone())
+        };
+        let viewport = w.viewport_size();
+        let width = f32::from(viewport.width);
+        let offset = if self.single { 0. } else { self.active as f32 * self.pane_width(width) };
+        self.focus.focus(w, cx);
+        self.menu = Some(FileMenu {
+            at: point(px(self.rail_width(width) + self.dock_width(width) + offset + 24.),
+                      px(TOOLBAR_H + TAB_STRIP_H + NAV_H + 32.)),
+            folder,
+            breadcrumb: false,
+        });
+        self.keyboard_nav.menu_scroll = ScrollHandle::new();
+        self.keyboard_nav.menu_command = self.menu_groups().into_iter().flatten().find(|&c| self.can(c));
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn menu_key(&mut self, k: &str, event: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        // A popup owns every keystroke, including shortcuts it doesn't use.
+        // Keep the same command selected when available commands change.
+        cx.stop_propagation();
+        if k == "escape" || (k == "f10" && event.keystroke.modifiers.shift) {
+            self.menu = None;
+            self.more_open = false;
+            self.focus.focus(w, cx);
+            cx.notify();
+            return;
+        }
+        let mut choices = Vec::new();
+        let mut row = 0;
+        for group in self.menu_groups() {
+            for cmd in group {
+                if self.can(cmd) {
+                    choices.push((cmd, row));
+                }
+                row += 1;
+            }
+            row += 1; // separator
+        }
+        if choices.is_empty() {
+            return;
+        }
+        let current = choices.iter().position(|&(cmd, _)| Some(cmd) == self.keyboard_nav.menu_command);
+        let last = choices.len() - 1;
+        let next = match k {
+            "home" => 0,
+            "end" => last,
+            "up" | "left" | "tab" if k != "tab" || event.keystroke.modifiers.shift =>
+                current.and_then(|i| i.checked_sub(1)).unwrap_or(last),
+            "down" | "right" | "tab" => current.map_or(0, |i| (i + 1) % choices.len()),
+            "enter" | "space" if !event.is_held => {
+                if let Some(i) = current {
+                    self.act(choices[i].0, w, cx);
+                    return;
+                }
+                0
+            }
+            _ => return,
+        };
+        let (cmd, index) = choices[next];
+        self.keyboard_nav.menu_command = Some(cmd);
+        self.keyboard_nav.menu_scroll.scroll_to_item(index);
+        cx.notify();
+    }
+
+    pub(super) fn popup(&self, at: Point<Pixels>, bounds: Size<Pixels>, cx: &Cx) -> Div {
+        use Cmd::*;
+        let in_archive = self.tab().archive.is_some();
+        let groups = self.menu_groups();
         let rows = groups.iter().map(Vec::len).sum::<usize>().max(1) as f32;
         let available = f32::from(bounds.height) - 16.;
         let chrome = 14. + groups.len().saturating_sub(1) as f32 * 9.;
-        let row_h = ((available - chrome) / rows).floor().clamp(26., 32.);
+        let row_h = ((available - chrome) / rows).floor().clamp(30., 32.);
         let height = (rows * row_h + chrome).min(available);
         let left = at.x.min(bounds.width - px(COMMAND_MENU_W + 8.)).max(px(8.));
         let top = at.y.min(bounds.height - px(height + 8.)).max(px(8.));
@@ -64,6 +141,7 @@ impl Browser {
             .w(px(COMMAND_MENU_W))
             .max_h(px(available))
             .overflow_y_scroll()
+            .track_scroll(&self.keyboard_nav.menu_scroll)
             .p(px(6.))
             .rounded_lg()
             .border_1()
@@ -129,6 +207,11 @@ impl Browser {
                         .px_2()
                         .text_size(px(13.))
                         .text_color(rgb(col))
+                        .tooltip(tip(label))
+                        .when(enabled && self.keyboard_nav.menu_command == Some(cmd), |d| {
+                            d.bg(rgb(if cmd == Delete { DANGER_WASH } else { MINT }))
+                                .border_1().border_color(rgb(if cmd == Delete { RED } else { TEAL }))
+                        })
                         .when(enabled, |d| {
                             d.cursor_pointer()
                                 .hover(|d| {

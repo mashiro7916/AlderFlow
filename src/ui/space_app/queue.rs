@@ -307,8 +307,12 @@ impl Browser {
             }
         })
         .detach();
+        let drives = self.space.drives_busy;
         let bg = cx.background_spawn(async move {
-            let result = run(task, &c, &cfg, &data, &dups, &planned, start, end);
+            let result = match super::super::scheduler::analysis(drives, || c.cancelled.load(Ordering::Relaxed)) {
+                Some(_slot) => run(task, &c, &cfg, &data, &dups, &planned, start, end),
+                None => Err(crate::tr!("工作已取消", "タスクをキャンセルしました。", "Task canceled.").into()),
+            };
             let folder = cfg.folder();
             let used = index_size(&folder);
             (result, c.skipped.load(Ordering::Relaxed), used)
@@ -327,6 +331,8 @@ impl Browser {
                 let follow_up =
                     take_queued_compare(&mut s.compare_queued, index_work, &completed, &output);
                 let stopped = completed.cancelled.load(Ordering::Relaxed);
+                let warnings = std::mem::take(&mut *completed.warnings.lock().unwrap());
+                let warning = !warnings.is_empty();
                 // An empty saved snapshot may still be followed by an explicit user scan.
                 let empty_load = loading
                     && !stopped
@@ -339,7 +345,7 @@ impl Browser {
                 s.used = used;
                 s.last_status = space::now();
                 match output {
-                    _ if loading && completed.cancelled.load(Ordering::Relaxed) => {
+                    _ if loading && stopped => {
                         s.info(crate::tr!(
                             "已取消載入，原有索引保持不變。",
                             "読み込みをキャンセルしました。既存のインデックスは変更されていません。",
@@ -362,6 +368,13 @@ impl Browser {
                         if s.page == Page::Find {
                             this.space_search(cx)
                         }
+                    }
+                    _ if stopped && !completed.is_comparing() => {
+                        s.info(crate::tr!(
+                            "已取消，沒有套用變更。",
+                            "キャンセルしました。変更は適用されていません。",
+                            "Canceled. No changes were applied."
+                        ))
                     }
                     Err(e) => s.error(e),
                     Ok(Output::Index(data, snaps, fresh)) => {
@@ -416,7 +429,14 @@ impl Browser {
                             s.start = s.snapshots.last().copied()
                         }
                         s.reset_scroll();
-                        if changes.is_some() {
+                        let excluded = completed.stale.lock().unwrap().len();
+                        if changes.is_some() && excluded > 0 {
+                            s.info(crate::tf!(
+                                "已完成比對，排除 {excluded} 個無法讀取的位置。",
+                                "比較が完了しました。読み取れない {excluded} か所を除外しました。",
+                                "Compared usage excluding {excluded} unreadable locations."
+                            ))
+                        } else if changes.is_some() {
                             s.info(crate::tr!(
                                 "已比較兩個時間點的檔案占用變化。",
                                 "2 つの時点のファイル使用量を比較しました。",
@@ -438,11 +458,20 @@ impl Browser {
                         s.skipped = 0;
                         s.cfg.auto = false;
                         s.save();
-                        s.info(crate::tr!(
-                            "已清除本機索引、容量快照與比對快取。",
-                            "ローカルインデックス、容量のスナップショット、比較キャッシュを消去しました。",
-                            "Cleared the local index, usage snapshots and comparison cache."
-                        ))
+                        if warning {
+                            s.error(crate::tf!(
+                                "已清除本機索引與容量快照，部分後續清理失敗。{}",
+                                "インデックスとスナップショットを削除しました。一部の後処理に失敗しました。{}",
+                                "Index and snapshots cleared. Some cleanup failed. {}",
+                                warnings.join(" · ")
+                            ))
+                        } else {
+                            s.info(crate::tr!(
+                                "已清除本機索引、容量快照與比對快取。",
+                                "ローカルインデックス、容量のスナップショット、比較キャッシュを消去しました。",
+                                "Cleared the local index, usage snapshots and comparison cache."
+                            ))
+                        }
                     }
                     Ok(Output::Ready(paths, to, before, single)) => {
                         if completed.cancelled.load(Ordering::Relaxed) {
@@ -481,8 +510,8 @@ impl Browser {
                     }
                 }
                 if !is_ready {
-                    let failed = failure.is_some() && !stopped;
-                    let retry = if failed {
+                    let failed = (failure.is_some() && !stopped) || warning;
+                    let retry = if failed && !warning {
                         match &request {
                             Task::Load
                             | Task::Scan

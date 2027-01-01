@@ -227,7 +227,7 @@ impl Entry {
         state.flags |= flags;
         if hr.is_err() || skipped {
             state.failure = Some(if skipped {
-                "Windows 已略過此項目".into()
+                crate::tr!("Windows 已略過此項目", "Windows がこの項目をスキップしました。", "Windows skipped this item.").into()
             } else {
                 shell_error(Error::from_hresult(hr))
             });
@@ -235,7 +235,7 @@ impl Entry {
         }
         if state.completed {
             if state.actual != actual {
-                state.unsafe_reason = Some("Windows 回報多個不同的目的地");
+                state.unsafe_reason = Some(crate::tr!("Windows 回報多個不同的目的地", "Windows から異なる複数の保存先が報告されました。", "Windows reported multiple destinations."));
             }
             // A duplicate notification must not replace the original stamp.
             return;
@@ -243,9 +243,9 @@ impl Entry {
         state.completed = true;
         state.actual = actual;
         if hr == COPYENGINE_S_MERGE || state.flags & TSF_OVERWRITE_EXIST.0 as u32 != 0 {
-            state.unsafe_reason = Some("目的地可能覆寫或合併既有項目");
+            state.unsafe_reason = Some(crate::tr!("目的地可能覆寫或合併既有項目", "保存先の既存項目が上書きまたは統合された可能性があります。", "An existing item at the destination may have been overwritten or merged."));
         } else if hr.0 != 0 && hr != COPYENGINE_S_KEEP_BOTH {
-            state.unsafe_reason = Some("Windows 回報的完成狀態無法安全復原");
+            state.unsafe_reason = Some(crate::tr!("Windows 回報的完成狀態無法安全復原", "Windows の完了報告からは安全に元に戻せません。", "The status reported by Windows does not allow a safe undo."));
         } else if hr == COPYENGINE_S_KEEP_BOTH {
             state.flags |= TSF_RENAME_EXIST.0 as u32;
         }
@@ -280,16 +280,16 @@ impl Entry {
         }
         if state.failure.is_some() || (interrupted && self.directory && self.kind != Kind::Recycle)
         {
-            return Some("操作中斷，無法確認資料夾內所有項目的完成狀態");
+            return Some(crate::tr!("操作中斷，無法確認資料夾內所有項目的完成狀態", "操作が中断されたため、フォルダー内の全項目の完了を確認できません。", "The operation was interrupted. Completion could not be confirmed for every item in the folder."));
         }
         if self.kind == Kind::Recycle {
             return state
                 .actual
                 .is_none()
-                .then_some("Windows 未提供回收筒內的實際檔案路徑");
+                .then_some(crate::tr!("Windows 未提供回收筒內的實際檔案路徑", "Windows からごみ箱内のファイルの実際のパスが提供されませんでした。", "Windows did not provide the actual file path in the Recycle Bin."));
         }
         let (Some(actual), Some(expected)) = (&state.actual, &self.expected) else {
-            return Some("Windows 未提供可辨識的目的地");
+            return Some(crate::tr!("Windows 未提供可辨識的目的地", "Windows から識別可能な保存先が提供されませんでした。", "Windows did not provide a recognizable destination."));
         };
         let parents_match = actual
             .parent()
@@ -302,17 +302,17 @@ impl Entry {
                 .as_ref()
                 .is_some_and(|src| same_path(src, actual))
         {
-            return Some("無法安全辨識來源與目的地");
+            return Some(crate::tr!("無法安全辨識來源與目的地", "コピー元とコピー先を安全に識別できません。", "The source and destination could not be identified safely."));
         }
         if same_path(expected, actual) && !self.initially_free {
-            return Some("目的地原已存在或無法確認，可能覆寫或合併");
+            return Some(crate::tr!("目的地原已存在或無法確認，可能覆寫或合併", "保存先が既に存在していたか、確認できません。上書きまたは統合された可能性があります。", "The destination already existed or could not be verified. An overwrite or merge may have occurred."));
         }
         if state
             .before
             .as_ref()
             .is_some_and(|before| same_path(before, actual))
         {
-            return (!state.free_before).then_some("操作前目的地已存在或無法確認");
+            return (!state.free_before).then_some(crate::tr!("操作前目的地已存在或無法確認", "操作前に保存先が既に存在していたか、確認できません。", "The destination existed before the operation or could not be verified."));
         }
         // Shell may only reveal a collision-free duplicate name in PostCopyItem.
         let duplicate = self.kind == Kind::Copy
@@ -325,7 +325,7 @@ impl Entry {
         {
             return None;
         }
-        Some("無法確認目的地在操作前為空")
+        Some(crate::tr!("無法確認目的地在操作前為空", "操作前に保存先が空だったことを確認できません。", "Could not confirm that the destination was empty before the operation."))
     }
 }
 
@@ -341,7 +341,7 @@ pub(super) fn finish(entries: Vec<Arc<Entry>>, result: &mut Result<String, Strin
                     .failure
                     .clone()
                     .or_else(|| result.as_ref().err().cloned())
-                    .unwrap_or_else(|| "Windows 未回報此項目完成，無法確認結果".into());
+                    .unwrap_or_else(|| crate::tr!("Windows 未回報此項目完成，無法確認結果", "Windows から完了報告がないため、結果を確認できません。", "Windows did not report completion for this item. The result is unknown.").into());
                 first_error.get_or_insert_with(|| reason.clone());
                 return Effect::failed(entry.source.clone(), entry.expected.clone(), reason);
             }

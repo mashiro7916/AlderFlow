@@ -9,6 +9,11 @@ use std::{
 };
 #[derive(Default)]
 pub struct Control {
+    // Serialize accepting a cancellation with the final check immediately
+    // before COMMIT. Do not hold this mutex during SQLite calls or pauses.
+    sealed: Mutex<bool>,
+    pub warnings: Mutex<Vec<String>>,
+    pub(crate) stale: Mutex<std::collections::HashSet<PathBuf>>,
     pub paused: AtomicBool,
     comparing: AtomicBool,
     pub events: Mutex<Vec<crate::media_compare::Delta>>,
@@ -49,7 +54,25 @@ impl Control {
     pub fn paused(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
     }
+    pub fn can_interrupt(&self) -> bool {
+        !*self.sealed.lock().unwrap() && !self.cancelled.load(Ordering::Relaxed)
+    }
+    pub fn seal(&self) -> Result<(), String> {
+        loop {
+            self.check()?;
+            let mut sealed = self.sealed.lock().unwrap();
+            if self.cancelled.load(Ordering::Relaxed) || self.paused() {
+                continue;
+            }
+            *sealed = true;
+            return Ok(());
+        }
+    }
     pub fn toggle_pause(&self) {
+        let sealed = self.sealed.lock().unwrap();
+        if *sealed || self.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
         let mut t = self.timing.lock().unwrap();
         if self.paused.fetch_xor(true, Ordering::Relaxed) {
             if let Some(at) = t.pause.take() {
@@ -141,7 +164,7 @@ impl Control {
     pub fn check(&self) -> Result<(), String> {
         loop {
             if self.cancelled.load(Ordering::Relaxed) {
-                return Err("工作已取消".into());
+                return Err(crate::tr!("工作已取消", "タスクをキャンセルしました。", "Task canceled.").into());
             }
             if !self.paused.load(Ordering::Relaxed) {
                 return Ok(());
@@ -187,6 +210,9 @@ impl Control {
         self.skipped.fetch_add(1, Ordering::Relaxed);
     }
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed)
+        let sealed = self.sealed.lock().unwrap();
+        if !*sealed {
+            self.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }

@@ -18,6 +18,10 @@ pub(crate) struct Guards {
 }
 
 impl Guards {
+    pub(crate) fn source_tag_key(&self, path: &Path) -> Option<(u64, [u8; 16], u64)> {
+        self.sources.get(path)?.as_ref().ok()?.tag_key()
+    }
+
     pub(crate) fn capture<'a>(
         paths: impl IntoIterator<Item = &'a PathBuf>,
         destination: Option<&Path>,

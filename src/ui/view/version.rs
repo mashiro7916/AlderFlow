@@ -351,6 +351,11 @@ impl Browser {
                         "下載大小 {}。更新會重新啟動 AlderFlow，保留設定、索引和 Windows 整合。",
                         "ダウンロードサイズは {} です。AlderFlow は再起動し、設定、インデックス、Windows 連携は保持されます。",
                         "The download is {}. AlderFlow will restart and keep your settings, indexes and Windows integration.", format_bytes(release.size)), MUTED).mt_2())
+                    .child(message(crate::tr!(
+                        "內建更新會更新主程式與選單元件。更新啟動器或解除安裝程式時，請用同版安裝檔覆蓋安裝。攜帶版請保留資料目錄，更新 ZIP 中的程式檔。",
+                        "本体とメニューはここで更新できます。起動用プログラムとアンインストーラーは同じ版のセットアップで上書きしてください。ポータブル版はデータを残し、ZIP 内のプログラムを置き換えてください。",
+                        "This updates the app and menu helper. Run the matching installer to refresh the launcher and uninstaller. For portable copies, keep your data folder and replace the program files from the ZIP."
+                    ), MUTED).mt_2())
                     .when(!self.basket.is_empty(), |d| d.child(message(crate::tr!(
                         "重新啟動會清空暫存籃清單，原始檔案不受影響。",
                         "再起動するとバスケットの一覧が空になります。元のファイルは残ります。",

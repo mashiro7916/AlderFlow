@@ -7,7 +7,7 @@ use crate::{
     space::{
         Catalog, Control, Row, Totals,
         fast_search::Query,
-        search_data::{Preset, Table, key},
+        search_data::{Editor, Preset, Table, key},
     },
 };
 use std::{sync::atomic::AtomicUsize, time::Duration};
@@ -98,8 +98,13 @@ impl SearchPanel {
         self.viewed.as_ref()?.row(id)
     }
     pub fn plan_id(&self, id: usize) -> Option<usize> {
-        let data = &self.viewed.as_ref()?.base;
-        (self.plan_base && id < data.rows.len()).then_some(id)
+        if !self.plan_base {
+            return None;
+        }
+        self.viewed.as_ref()?.plan_id(id)
+    }
+    pub fn stale(&self, id: usize) -> bool {
+        self.viewed.as_ref().is_some_and(|t| t.base.is_stale(id))
     }
     pub fn preset(&self, text: String) -> Preset {
         Preset {
@@ -231,13 +236,14 @@ impl Browser {
                 base
             };
             let mut table = Table::new(data.clone(), &c.cancelled)?;
+            let mut editor = Editor::default();
             let mut note = None;
             if !temp {
                 match scan::search_catchup::catch_up(&data, &roots, &exclude, &checkpoint, &c) {
                     Ok(changes) => {
                         note = changes.warning.clone();
                         if !changes.removed.is_empty() || !changes.upsert.is_empty() {
-                            table = table.update(changes);
+                            table = table.update(changes, &mut editor, &c)?;
                         }
                     }
                     Err(e) => note = Some(e),
@@ -251,7 +257,7 @@ impl Browser {
                 ));
             }
             c.check()?;
-            Ok::<_, String>((table, note))
+            Ok::<_, String>((table, editor, note))
         });
         let pulse = life.clone();
         cx.spawn(async move |this, cx| {
@@ -284,7 +290,7 @@ impl Browser {
             if life.cancelled.load(Ordering::Relaxed) {
                 return;
             }
-            let mut table = match loaded {
+            let (mut table, mut editor) = match loaded {
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(src) = this
@@ -304,7 +310,7 @@ impl Browser {
                     });
                     return;
                 }
-                Ok((table, warning)) => {
+                Ok((table, editor, warning)) => {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(src) = this
                             .space
@@ -325,7 +331,7 @@ impl Browser {
                             cx.notify();
                         }
                     });
-                    table
+                    (table, editor)
                 }
             };
             let work = table.clone();
@@ -365,10 +371,31 @@ impl Browser {
                 let changed = !batch.removed.is_empty() || !batch.upsert.is_empty();
                 if changed {
                     let before = table.clone();
-                    table = cx
+                    let control = life.clone();
+                    let (updated, next) = cx
                         .background_executor()
-                        .spawn(async move { before.update(batch) })
+                        .spawn(async move {
+                            let updated = before.update(batch, &mut editor, &control);
+                            (updated, editor)
+                        })
                         .await;
+                    editor = next;
+                    match updated {
+                        Ok(updated) => table = updated,
+                        Err(e) => {
+                            if !life.cancelled.load(Ordering::Relaxed) {
+                                let _ = this.update(cx, |this, cx| {
+                                    if let Some(src) = this.space.find.slot(temp).as_mut()
+                                        .filter(|src| Arc::ptr_eq(&src.life, &life))
+                                    {
+                                        src.warning = Some(e);
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                            break;
+                        }
+                    }
                 }
                 if life.cancelled.load(Ordering::Relaxed) {
                     break;
@@ -461,7 +488,7 @@ impl Browser {
             cx.notify();
             return;
         };
-        let plan_base = Arc::ptr_eq(&table.base, &s.data);
+        let plan_base = table.belongs_to(&s.data);
         let spec = s.find.preset(s.query.read(cx).value());
         let filters = super::view::search_filters::filter_query(&spec.filters);
         let (sort, desc) = (s.find.sort, s.find.desc);
@@ -559,6 +586,11 @@ impl Browser {
     }
 
     pub(crate) fn search_locate(&mut self, id: usize, w: &mut Window, cx: &mut Cx) {
+        if self.space.find.stale(id) {
+            self.space.error(crate::space::stale_label());
+            cx.notify();
+            return;
+        }
         let Some((row, _)) = self.space.find.result_row(id) else {
             return;
         };
@@ -574,6 +606,11 @@ impl Browser {
         self.space_locate_path(row.path.clone(), row.dir, w, cx);
     }
     pub(crate) fn search_preview(&mut self, id: usize, w: &mut Window, cx: &mut Cx) {
+        if self.space.find.stale(id) {
+            self.space.error(crate::space::stale_label());
+            cx.notify();
+            return;
+        }
         let Some((row, _)) = self.space.find.result_row(id) else {
             return;
         };

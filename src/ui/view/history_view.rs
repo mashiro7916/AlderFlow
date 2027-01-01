@@ -108,7 +108,7 @@ impl Browser {
         let color = state_color(r);
         let count = crate::tf!("{} / {} 項", "{} / {} 項目", "{} of {}", r.counts.done, r.effects.len());
         div()
-            .id(("op-history", i))
+            .id(("op-history", i)).keyboard_button()
             .w_full()
             .h(px(84.))
             .min_w_0()
@@ -294,8 +294,9 @@ impl Browser {
                             .child(crate::tr!("清除全部紀錄", "履歴をすべて消去", "Clear all history"))
                             .when(can_clear, |button| {
                                 button
+                                    .keyboard_button()
                                     .cursor_pointer()
-                                    .hover(|d| d.bg(rgb(0xfce9e8)))
+                                    .hover(|d| d.bg(rgb(DANGER_WASH)))
                                     .on_click(cx.listener(|this, _, w, cx| {
                                         if this.timeline_ready
                                             && !this.timeline.is_empty()

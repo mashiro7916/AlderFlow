@@ -39,6 +39,10 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
+    pub(crate) fn tag_key(&self) -> Option<(u64, [u8; 16], u64)> {
+        (self.id != [0; 16]).then_some((self.volume, self.id, self.created))
+    }
+
     fn directory(&self) -> bool {
         self.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
     }
@@ -56,6 +60,10 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    pub(crate) fn tag_key(&self) -> Option<(u64, [u8; 16], u64)> {
+        self.root.tag_key()
+    }
+
     pub(super) fn contains_children(&self) -> bool {
         self.descendants != 0
     }
@@ -94,6 +102,11 @@ pub(crate) fn queue_identity(path: &Path, destination: bool) -> Result<Identity,
         value.reparse_tag = 0;
     }
     Ok(value)
+}
+
+// Tags follow an item across edits, but never rely on an unavailable file ID.
+pub(crate) fn tag_key(path: &Path) -> Option<(u64, [u8; 16], u64)> {
+    queue_identity(path, false).ok()?.tag_key()
 }
 
 // Transient proof of creation. Keep the first observation of each output.
@@ -135,7 +148,7 @@ fn check_path(path: &Path) -> Result<(), String> {
         || path.components().any(|c| matches!(c, Component::ParentDir))
         || path.as_os_str().encode_wide().any(|c| c == 0)
     {
-        return Err(format!("無法安全復原此路徑：{}", path.display()));
+        return Err(crate::tf!("無法安全復原此路徑：{}", "このパスを安全に元に戻せません。{}", "Cannot safely undo changes to this path. {}", path.display()));
     }
     Ok(())
 }
@@ -148,7 +161,7 @@ fn open_item(path: &Path, rename: bool, allow_delete: bool) -> Result<File, Stri
         .share_mode(share)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
         .open(path)
-        .map_err(|e| format!("無法安全開啟「{}」：{e}", path.display()))
+        .map_err(|e| crate::tf!("無法安全開啟「{}」：{e}", "「{}」を安全に開けません。{e}", "Cannot safely open “{}”. {e}", path.display()))
 }
 
 fn ticks(t: FILETIME) -> u64 {
@@ -224,7 +237,7 @@ fn children(path: &Path) -> Result<std::vec::IntoIter<PathBuf>, String> {
             iter.map(|item| item.map(|e| e.path()))
                 .collect::<io::Result<Vec<_>>>()
         })
-        .map_err(|e| format!("無法完整讀取「{}」的內容：{e}", path.display()))?;
+        .map_err(|e| crate::tf!("無法完整讀取「{}」的內容：{e}", "「{}」の内容をすべて読み込めません。{e}", "Could not read all contents of “{}”. {e}", path.display()))?;
     paths.sort_unstable();
     Ok(paths.into_iter())
 }
@@ -259,7 +272,7 @@ pub(crate) fn snapshot(path: &Path, file: &File, proof: Option<&Created>) -> Res
         }
         let relative = child
             .strip_prefix(path)
-            .map_err(|_| "子項目不在原資料夾內")?;
+            .map_err(|_| crate::tr!("子項目不在原資料夾內", "子項目が元のフォルダーの外にあります。", "A child item is outside the original folder."))?;
         relative.as_os_str().hash(&mut tree);
         item.hash(&mut tree);
         result.descendants += 1;
@@ -288,7 +301,7 @@ fn check_destination(from: &Path, to: &Path) -> Result<(), String> {
     check_path(to)?;
     match fs::symlink_metadata(to) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("無法確認原位置「{}」：{e}", to.display())),
+        Err(e) => return Err(crate::tf!("無法確認原位置「{}」：{e}", "元の場所「{}」を確認できません。{e}", "Cannot verify the original location “{}”. {e}", to.display())),
         Ok(_) => {}
     }
     // A case-only rename can resolve to the same directory entry. Require
@@ -301,10 +314,10 @@ fn check_destination(from: &Path, to: &Path) -> Result<(), String> {
         {
             let mut source_present = false;
             let mut target_present = false;
-            let entries = fs::read_dir(parent).map_err(|e| format!("無法確認原檔名：{e}"))?;
+            let entries = fs::read_dir(parent).map_err(|e| crate::tf!("無法確認原檔名：{e}", "元のファイル名を確認できません。{e}", "Cannot verify the original file name. {e}"))?;
             for entry in entries {
                 let name = entry
-                    .map_err(|e| format!("無法確認原檔名：{e}"))?
+                    .map_err(|e| crate::tf!("無法確認原檔名：{e}", "元のファイル名を確認できません。{e}", "Cannot verify the original file name. {e}"))?
                     .file_name();
                 source_present |= name == old;
                 target_present |= name == new;
@@ -314,8 +327,10 @@ fn check_destination(from: &Path, to: &Path) -> Result<(), String> {
             }
         }
     }
-    Err(format!(
+    Err(crate::tf!(
         "原位置「{}」已有項目，已保留雙方，不會覆寫",
+        "元の場所「{}」に項目が存在するため、上書きせず両方を保持しました。",
+        "An item already exists at “{}”. Both items were kept without overwriting.",
         to.display()
     ))
 }
@@ -345,15 +360,17 @@ fn rename_handle(file: &File, to: &Path) -> windows::core::Result<()> {
 }
 
 fn changed(path: &Path) -> String {
-    format!(
+    crate::tf!(
         "「{}」或其內容已變更，已保留現況，未執行復原",
+        "「{}」またはその内容が変更されたため、元に戻さず現在の状態を保持しました。",
+        "“{}” or its contents changed. Undo was skipped to keep the changes.",
         path.display()
     )
 }
 
 fn move_across_volumes(from: &Path, to: &Path, expected: &Stamp) -> Result<(), String> {
     if expected.root.directory() || expected.root.link() {
-        return Err("無法安全跨磁碟復原資料夾或連結，已保留現況".into());
+        return Err(crate::tr!("無法安全跨磁碟復原資料夾或連結，已保留現況", "フォルダーやリンクを別のドライブに安全に戻せないため、現在の状態を保持しました。", "Folders and links cannot be safely restored across drives. No changes were made.").into());
     }
     // The handle-based rename cannot cross volumes. Reacquire the source
     // without write sharing and check its identity before allowing the copy.
@@ -376,19 +393,23 @@ fn move_across_volumes(from: &Path, to: &Path, expected: &Stamp) -> Result<(), S
             MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH,
         )
     }
-    .map_err(|e| format!("無法跨磁碟移回「{}」：{e}", to.display()))?;
+    .map_err(|e| crate::tf!("無法跨磁碟移回「{}」：{e}", "別のドライブの「{}」に戻せません。{e}", "Cannot move the item back to “{}” on another drive. {e}", to.display()))?;
     drop(guard);
     // MoveFileExW may report success after copying even if Windows could not
     // remove the source. Never delete that remaining item ourselves.
     match fs::symlink_metadata(from) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Ok(_) => Err(format!(
+        Ok(_) => Err(crate::tf!(
             "已複製回「{}」，但「{}」仍存在，請保留兩份",
+            "「{}」にコピーしましたが、「{}」も残っています。両方を保持してください。",
+            "Copied back to “{}”, but “{}” still exists. Keep both copies.",
             to.display(),
             from.display()
         )),
-        Err(e) => Err(format!(
+        Err(e) => Err(crate::tf!(
             "已複製回「{}」，無法判斷來源是否仍保留：{e}",
+            "「{}」にコピーしましたが、コピー元が残っているか確認できません。{e}",
+            "Copied back to “{}”, but could not check whether the source still exists. {e}",
             to.display()
         )),
     }
@@ -418,8 +439,10 @@ pub fn restore(from: &Path, to: Option<&Path>, expected: &Stamp) -> Result<(), S
             drop(file);
             move_across_volumes(from, to, expected)
         }
-        Err(e) => Err(format!(
+        Err(e) => Err(crate::tf!(
             "無法將「{}」移回「{}」：{e}",
+            "「{}」を「{}」に戻せません。{e}",
+            "Cannot move “{}” back to “{}”. {e}",
             from.display(),
             to.display()
         )),

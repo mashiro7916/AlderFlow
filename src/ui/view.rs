@@ -54,8 +54,38 @@ const FIELD_H: f32 = 32.;
 const BUTTON_EDGE: f32 = 32.;
 const FOOTER_H: f32 = 40.;
 const CONTROL_RADIUS: f32 = 6.;
-const COMMAND_MENU_W: f32 = 268.;
+const COMMAND_MENU_W: f32 = 308.;
 const FONT: &str = "Microsoft JhengHei UI";
+
+#[derive(Default)]
+pub(super) struct KeyboardNav {
+    menu_command: Option<Cmd>,
+    menu_scroll: ScrollHandle,
+    basket_row: usize,
+    basket_focus: Option<FocusHandle>,
+}
+
+// Native button activation on key-up keeps mouse, Enter and Space on the
+// same click handler. Only enabled controls enter the modal tab sequence.
+trait KeyboardButton {
+    fn keyboard_button(self) -> Self;
+}
+
+impl KeyboardButton for Stateful<Div> {
+    fn keyboard_button(self) -> Self {
+        self.tab_index(0)
+            .focus_visible(|d| d.border_2().border_color(rgb(INK)))
+    }
+}
+
+fn label_width(w: &Window, label: &'static str, size: f32) -> f32 {
+    let run = TextRun {
+        len: label.len(),
+        font: font(FONT),
+        ..Default::default()
+    };
+    f32::from(w.text_system().layout_line(label.to_owned(), px(size), &[run], None).width).ceil()
+}
 
 fn icon(g: &'static str, color: u32, n: f32) -> Div {
     div()
@@ -84,6 +114,26 @@ fn minor(s: impl Into<SharedString>) -> Div {
         .truncate()
         .child(s.into())
 }
+fn empty_state(glyph: &'static str, message: &'static str, failed: bool) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .items_center()
+        .px_4()
+        .gap_2()
+        .child(icon(glyph, if failed { RED } else { MUTED }, 28.))
+        .child(
+            div()
+                .text_center()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(15.))
+                .text_color(rgb(if failed { RED } else { SECONDARY }))
+                .child(message),
+        )
+}
+
 fn file_icon(e: &Entry) -> Div {
     if e.dir {
         return icon("\u{e8b7}", GOLD, 17.);
@@ -219,6 +269,12 @@ impl Render for Browser {
         if !self.space.visible {
             self.scroll_marquee(w, cx);
         }
+        if matches!(self.dialog, Some(Modal::Basket { .. })) {
+            self.keyboard_nav.basket_focus.get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        }
+        if !self.more_open && self.menu.is_none() && self.keyboard_nav.menu_command.take().is_some() {
+            self.keyboard_nav.menu_scroll = ScrollHandle::new();
+        }
         let bounds = w.viewport_size();
         let width = f32::from(bounds.width);
         self.sync_tree(cx);
@@ -283,7 +339,7 @@ impl Render for Browser {
                     this.drag_scroll = None;
                 }),
             )
-            .child(self.toolbar(width, cx))
+            .child(self.toolbar(width, w, cx))
             .child(body)
             .when(!self.space.visible, |d| {
                 d.child(self.footer(cx)).child(self.marquee_events(cx))

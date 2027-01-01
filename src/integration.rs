@@ -228,7 +228,7 @@ pub fn run() -> Result<(), String> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let verb = args.first().and_then(|s| s.to_str()).unwrap_or("");
     // Setup runs without loading a window or the user's saved preferences.
-    if verb == "--setup-apply"
+    if matches!(verb, "--setup-apply" | "--uninstall-restore")
         && let Ok(code) = std::env::var("ALDERFLOW_SETUP_LANGUAGE")
         && let Some(language) = crate::language::Language::from_code(&code)
     {
@@ -282,6 +282,7 @@ pub fn run() -> Result<(), String> {
         Some(request(&args)?)
     };
     if let Some((guard, rx)) = host::connect(first)? {
+        if background { crate::update::ready(); }
         crate::ui::run(rx);
         shell_window::shutdown();
         drop(guard);

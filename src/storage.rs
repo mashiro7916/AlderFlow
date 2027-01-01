@@ -23,14 +23,14 @@ struct Portable {
 fn portable_layout() -> &'static Result<Option<Portable>, String> {
     static LAYOUT: OnceLock<Result<Option<Portable>, String>> = OnceLock::new();
     LAYOUT.get_or_init(|| {
-        let exe = env::current_exe().map_err(|e| format!("找不到 AlderFlow 的執行位置。{e}"))?;
-        let app = exe.parent().ok_or("缺少 AlderFlow 程式目錄")?;
+        let exe = env::current_exe().map_err(|e| crate::tf!("找不到 AlderFlow 的執行位置。{e}", "AlderFlow の実行ファイルの場所を確認できません。{e}", "Could not locate the AlderFlow executable. {e}"))?;
+        let app = exe.parent().ok_or(crate::tr!("缺少 AlderFlow 程式目錄", "AlderFlow のアプリフォルダーが見つかりません。", "The AlderFlow application folder is missing."))?;
         if !app.join("portable.flag").try_exists()
-            .map_err(|e| format!("無法讀取攜帶版標記。{e}"))? {
+            .map_err(|e| crate::tf!("無法讀取攜帶版標記。{e}", "ポータブル版の識別ファイルを読み込めません。{e}", "Could not read the portable edition marker. {e}"))? {
             return Ok(None);
         }
-        let data = app.parent().ok_or("請先完整解壓縮攜帶版")?.join("Data");
-        let root = data.ancestors().last().ok_or("無法取得攜帶版磁碟")?.to_owned();
+        let data = app.parent().ok_or(crate::tr!("請先完整解壓縮攜帶版", "ポータブル版をすべて展開してください。", "Extract the entire portable ZIP first."))?.join("Data");
+        let root = data.ancestors().last().ok_or(crate::tr!("無法取得攜帶版磁碟", "ポータブル版のドライブが見つかりません。", "Could not identify the portable drive."))?.to_owned();
         let mut serial = 0;
         let serial = unsafe {
             GetVolumeInformationW(
@@ -65,15 +65,15 @@ pub(crate) fn portable() -> bool {
 fn installed_layout() -> &'static Result<bool, String> {
     static INSTALLED: OnceLock<Result<bool, String>> = OnceLock::new();
     INSTALLED.get_or_init(|| {
-        let exe = env::current_exe().map_err(|e| format!("無法辨識 AlderFlow 安裝位置。{e}"))?;
-        let app = exe.parent().ok_or("缺少 AlderFlow 程式目錄")?;
+        let exe = env::current_exe().map_err(|e| crate::tf!("無法辨識 AlderFlow 安裝位置。{e}", "AlderFlow のインストール先を確認できません。{e}", "Could not locate the AlderFlow installation. {e}"))?;
+        let app = exe.parent().ok_or(crate::tr!("缺少 AlderFlow 程式目錄", "AlderFlow のアプリフォルダーが見つかりません。", "The AlderFlow application folder is missing."))?;
         let flag = app.join("installed.flag");
-        if !flag.try_exists().map_err(|e| format!("無法讀取安裝版標記。{e}"))? {
+        if !flag.try_exists().map_err(|e| crate::tf!("無法讀取安裝版標記。{e}", "インストール版の識別ファイルを読み込めません。{e}", "Could not read the installed edition marker. {e}"))? {
             return Ok(false);
         }
-        let tag = fs::read_to_string(&flag).map_err(|e| format!("無法讀取安裝版標記。{e}"))?;
+        let tag = fs::read_to_string(&flag).map_err(|e| crate::tf!("無法讀取安裝版標記。{e}", "インストール版の識別ファイルを読み込めません。{e}", "Could not read the installed edition marker. {e}"))?;
         if tag.trim_start_matches('\u{feff}').trim() != "AlderFlow.Windows.x64.1" || portable() {
-            return Err("安裝版標記無效或與攜帶版混用。請將兩個版本放在不同資料夾。".into());
+            return Err(crate::tr!("安裝版標記無效或與攜帶版混用。請將兩個版本放在不同資料夾。", "インストール版の識別ファイルが無効か、ポータブル版と混在しています。別々のフォルダーを使用してください。", "The installed edition marker is invalid or conflicts with a portable copy. Use separate folders for these editions.").into());
         }
         Ok(true)
     })
@@ -108,7 +108,7 @@ pub(crate) fn portable_context() -> Option<(String, PathBuf, Option<u32>)> {
 pub(crate) fn prepare() -> Result<(), String> {
     installed_layout().as_ref().map_err(Clone::clone)?;
     if !portable() && data_dir().is_none_or(|p| !p.is_absolute()) {
-        return Err("無法取得本機使用者的設定目錄。".into());
+        return Err(crate::tr!("無法取得本機使用者的設定目錄。", "このユーザーのローカル設定フォルダーが見つかりません。", "Could not locate the current user’s local settings folder.").into());
     }
     let Some(p) = portable_layout().as_ref().map_err(Clone::clone)? else { return Ok(()) };
     let prepare = || -> std::io::Result<()> {
@@ -121,8 +121,10 @@ pub(crate) fn prepare() -> Result<(), String> {
         }
         Ok(())
     };
-    prepare().map_err(|e| format!(
+    prepare().map_err(|e| crate::tf!(
         "攜帶版無法寫入 {}。\n請將整個 ZIP 解壓縮到有寫入權限的資料夾，再從最外層開啟 AlderFlow.exe。\n{e}",
+        "ポータブル版から {} に書き込めません。\n書き込み可能なフォルダーに ZIP をすべて展開し、最上位の AlderFlow.exe を開いてください。\n{e}",
+        "The portable edition cannot write to {}.\nExtract the entire ZIP to a writable folder, then open AlderFlow.exe in the top-level folder.\n{e}",
         p.data.display()
     ))
 }

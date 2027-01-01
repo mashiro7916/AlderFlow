@@ -434,7 +434,16 @@ unsafe fn shell_string(out: *mut *mut u16, value: &str) -> Hr {
     S_OK
 }
 unsafe extern "system" fn title(_: This, _: *mut ShellArray, out: *mut *mut u16) -> Hr {
-    shell_string(out, "使用 AlderFlow 開啟")
+    // Explorer follows the Windows display language before either app profile loads.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    shell_string(out, match GetUserDefaultUILanguage() & 0x03ff {
+        0x04 => "使用 AlderFlow 開啟",
+        0x11 => "AlderFlow で開く",
+        _ => "Open with AlderFlow",
+    })
 }
 unsafe extern "system" fn icon(_: This, _: *mut ShellArray, out: *mut *mut u16) -> Hr {
     if out.is_null() {

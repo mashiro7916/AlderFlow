@@ -38,7 +38,7 @@ pub(super) fn switch_row(
     checked: bool,
 ) -> Stateful<Div> {
     line()
-        .id(id)
+        .id(id).keyboard_button()
         .w_full()
         .px_2()
         .py_2()
@@ -277,13 +277,13 @@ impl Browser {
                 modal_footer()
                     .child(
                         line()
-                            .id("integration-restore")
+                            .id("integration-restore").keyboard_button()
                             .h(px(36.))
                             .px_2()
                             .rounded_md()
                             .cursor_pointer()
                             .text_color(rgb(RED))
-                            .hover(|d| d.bg(rgb(0xfce9e8)))
+                            .hover(|d| d.bg(rgb(DANGER_WASH)))
                             .tooltip(tip(
                                 crate::tr!(
                                     "立即還原整合前的設定。移動程式前請先還原，已移動時可執行 AlderFlow.exe --restore。",

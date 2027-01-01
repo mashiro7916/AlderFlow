@@ -30,7 +30,7 @@ impl Drives {
     fn paths(paths: &[PathBuf]) -> u32 {
         paths.iter().fold(0, |m, p| m | Self::of(p))
     }
-    fn file(work: &Work) -> Self {
+    pub(super) fn file(work: &Work) -> Self {
         let mask =
             match work {
                 Work::CopyTree { paths: files, dest: to, .. }
@@ -129,6 +129,7 @@ impl Retry {
 
 pub(super) struct FileTicket {
     pub label: String,
+    pub paths: Vec<String>,
     pub progress: Arc<FileProgress>,
     pub work: Option<Work>,
     retry: Option<Retry>,
@@ -163,10 +164,35 @@ impl FileTicket {
             Work::Undo(_) => crate::tr!("復原操作", "操作を元に戻す", "Undo operation").into(),
             Work::ClearHistory => crate::tr!("清除操作紀錄", "操作履歴を消去", "Clear activity history").into(),
         };
+        let mut paths = Vec::new();
+        let mut route = |source: Option<&PathBuf>, dest: Option<&Path>| {
+            if let Some(p) = source {
+                paths.push(crate::tf!("來源　{}", "元　{}", "From  {}", p.display()));
+            }
+            if let Some(p) = dest {
+                paths.push(crate::tf!("目的地　{}", "先　{}", "To  {}", p.display()));
+            }
+        };
+        match &work {
+            Work::Shell(Job::Copy(items, dest) | Job::Move(items, dest))
+            | Work::CopyTree { paths: items, dest, .. } | Work::Archive(items, dest) =>
+                route(items.first(), Some(dest)),
+            Work::Shell(Job::Rename(path, name)) =>
+                route(Some(path), Some(&path.with_file_name(name))),
+            Work::Shell(Job::Recycle(items)) => route(items.first(), None),
+            Work::Shell(Job::NewFolder(dir, name)) => route(None, Some(&dir.join(name))),
+            Work::Extract(req) => route(Some(&req.source), Some(&req.dest)),
+            Work::Paste(_, dest) => route(None, Some(dest)),
+            Work::Batch(items) => if let Some(item) = items.first() {
+                route(Some(&item.source), Some(&item.source.with_file_name(&item.name)));
+            },
+            _ => {}
+        }
         let planned = plan.is_some();
         let retry = plan.map(Retry::Plan).or_else(|| Retry::for_work(&work, &guards));
         Self {
             label,
+            paths,
             drives: Drives::file(&work),
             history_revision: 0,
             progress: Arc::new(FileProgress::guarded(guards)),
@@ -178,6 +204,8 @@ impl FileTicket {
 }
 
 pub(super) struct Notice {
+    pub record: Option<u64>,
+    pub paths: Vec<String>,
     pub label: String,
     pub message: String,
     pub failed: bool,
@@ -201,6 +229,8 @@ impl Drop for Jobs {
 impl Jobs {
     pub fn notice(&mut self, label: String, message: String, failed: bool, retry: Option<Retry>) {
         self.notices.push_front(Arc::new(Notice {
+            record: None,
+            paths: Vec::new(),
             label,
             message,
             failed,
@@ -229,6 +259,10 @@ impl Jobs {
             Ok(t) | Err(t) => t.clone(),
         };
         self.notice(job.label, message, result.is_err() && !cancelled, retry);
+        if let Some(notice) = self.notices.front_mut().and_then(Arc::get_mut) {
+            notice.paths = job.paths;
+            notice.record = latest.map(|record| record.id);
+        }
         job.planned
     }
 }
@@ -261,7 +295,9 @@ impl Browser {
     fn submit_ticket(&mut self, mut item: FileTicket) {
         item.history_revision = self.queue.revision;
         if item.planned {
-            self.jobs.files.push_front(item);
+            // Do not displace the running ticket. Its completion pops the front.
+            let running = self.jobs.files.front().is_some_and(|job| job.work.is_none());
+            self.jobs.files.insert(usize::from(running), item);
         } else {
             self.jobs.files.push_back(item);
         }

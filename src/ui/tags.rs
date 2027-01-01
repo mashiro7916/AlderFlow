@@ -1,4 +1,4 @@
-//! File tags are path references in the current profile, never file metadata.
+//! Tags store a path and stable file identity in the profile. No file metadata is changed.
 //! A portable copy keeps a separate catalogue for each device.
 use super::*;
 use std::{
@@ -7,6 +7,17 @@ use std::{
     io::{BufWriter, ErrorKind, Write},
     rc::{Rc, Weak},
 };
+
+type Key = (u64, [u8; 16], u64);
+use crate::history::undo::tag_key;
+
+pub(super) fn unavailable() -> String {
+    crate::tr!(
+        "找不到原項目或無法確認檔案身分。請從檔案清單重新加上標籤。",
+        "元の項目を識別できません。ファイル一覧からタグを付け直してください。",
+        "The original item could not be identified. Tag it again from the file list."
+    ).into()
+}
 
 pub(super) const COLORS: [u32; 8] = [
     0xd95044, 0xb68648, 0x239364, 0x3a7dcc, 0x6675cf, 0x9b60c4, 0xcc6e96, 0x7e939e,
@@ -23,12 +34,20 @@ fn key(path: &Path) -> String {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Item {
     raw: Vec<u16>,
+    // Legacy path-only entries remain manageable, but must not silently bind
+    // to the next file created under the same name.
+    #[serde(default)]
+    identity: Option<Key>,
     pub(super) folder: bool,
 }
 
 impl Item {
     fn new(path: &Path, folder: bool) -> Self {
-        Self { raw: path.as_os_str().encode_wide().collect(), folder }
+        Self { raw: path.as_os_str().encode_wide().collect(), folder, identity: tag_key(path) }
+    }
+
+    pub(super) fn current(&self) -> bool {
+        self.identity.is_some() && self.identity == tag_key(&self.path())
     }
 
     pub(super) fn path(&self) -> PathBuf {
@@ -52,7 +71,8 @@ struct Library {
 #[derive(Default)]
 pub(super) struct Index {
     data: Library,
-    by_path: HashMap<String, Vec<u64>>,
+    by_path: HashMap<String, Vec<(u64, usize)>>,
+    checked: RefCell<HashMap<String, Option<Key>>>,
 }
 
 impl Index {
@@ -61,13 +81,13 @@ impl Index {
     }
 
     fn build(data: Library) -> Self {
-        let mut by_path = HashMap::<String, Vec<u64>>::new();
+        let mut by_path = HashMap::<String, Vec<(u64, usize)>>::new();
         for (&id, tag) in &data.tags {
-            for item in &tag.items {
-                by_path.entry(key(&item.path())).or_default().push(id);
+            for (i, item) in tag.items.iter().enumerate() {
+                by_path.entry(key(&item.path())).or_default().push((id, i));
             }
         }
-        Self { data, by_path }
+        Self { data, by_path, checked: Default::default() }
     }
 
     fn read() -> Result<Self, String> {
@@ -89,9 +109,10 @@ impl Index {
 
     pub(super) fn counts(&self, panel: &Panel) -> HashMap<u64, usize> {
         let mut counts = HashMap::new();
-        for path in panel.selection.keys() {
-            for id in self.by_path.get(path).into_iter().flatten() {
-                *counts.entry(*id).or_default() += 1;
+        for (path, selected) in panel.selection.iter() {
+            for &(id, i) in self.by_path.get(path).into_iter().flatten() {
+                if self.data.tags[&id].items[i].identity != selected.identity { continue; }
+                *counts.entry(id).or_default() += 1;
             }
         }
         counts
@@ -154,9 +175,18 @@ impl Tags {
         if index.by_path.is_empty() {
             return Vec::new();
         }
-        index.by_path.get(&key(path)).into_iter().flatten()
-            .filter_map(|id| index.tags().get(id))
-            .map(|tag| (tag.color, tag.name.clone())).collect()
+        let name = key(path);
+        let Some(items) = index.by_path.get(&name) else { return Vec::new() };
+        let current = *index.checked.borrow_mut().entry(name).or_insert_with(|| tag_key(path));
+        let Some(current) = current else { return Vec::new() };
+        items.iter().filter_map(|&(id, i)| {
+            let tag = index.tags().get(&id)?;
+            (tag.items[i].identity == Some(current)).then(|| (tag.color, tag.name.clone()))
+        }).collect()
+    }
+
+    pub(super) fn invalidate(&self) {
+        if let Some(index) = self.index() { index.checked.borrow_mut().clear(); }
     }
 
     fn update(&self, change: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -171,13 +201,30 @@ impl Tags {
 
     // Match the closest moved ancestor, using original names for the entire
     // batch. In particular, renaming A to B and B to C must not turn A into C.
-    pub(super) fn remap(&mut self, pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    pub(super) fn remap(
+        &mut self, pairs: &[(PathBuf, PathBuf)], progress: Option<&shell::FileProgress>,
+        record: Option<&crate::history::Record>,
+    ) -> Result<(), String> {
         if pairs.is_empty() || self.index().is_none_or(|i| i.by_path.is_empty()) {
             return Ok(());
         }
         let moves: HashMap<_, _> = pairs.iter()
             .filter(|(from, to)| from.is_absolute() && to.is_absolute())
             .map(|(from, to)| (key(from), to.as_path())).collect();
+        // A cross-volume move creates a new identity. Accept that change
+        // only for an exact, successful source and its captured destination.
+        let mut transferred = HashMap::new();
+        if let (Some(progress), Some(record)) = (progress, record) {
+            for effect in &record.effects {
+                if !effect.ok { continue; }
+                if let Some(source) = effect.source.as_ref()
+                    && let Some(before) = progress.source_tag_key(source)
+                    && let Some(after) = effect.tag_key()
+                    && before.0 != after.0 {
+                    transferred.insert(key(source), (before, after));
+                }
+            }
+        }
         let mut replacements = HashMap::new();
         let Some(index) = self.index() else { return Ok(()) };
         for item in index.tags().values().flat_map(|tag| &tag.items) {
@@ -186,7 +233,11 @@ impl Tags {
                 let Some(&to) = moves.get(&key(ancestor)) else { continue };
                 let Ok(tail) = path.strip_prefix(ancestor) else { continue };
                 let next = if tail.as_os_str().is_empty() { to.to_owned() } else { to.join(tail) };
-                replacements.insert(key(&path), next);
+                let name = key(&path);
+                if let (Some(before), Some(after)) = (item.identity, tag_key(&next))
+                    && (before == after || transferred.get(&name) == Some(&(before, after))) {
+                    replacements.insert((name, before), (next, after));
+                }
                 break;
             }
         }
@@ -198,11 +249,13 @@ impl Tags {
                 let mut seen = HashSet::new();
                 tag.items.retain_mut(|item| {
                     let old = key(&item.path());
-                    if let Some(next) = replacements.get(&old) {
-                        *item = Item::new(next, item.folder);
-                        seen.insert(key(next))
+                    if let Some(before) = item.identity
+                        && let Some((next, after)) = replacements.get(&(old.clone(), before)) {
+                        item.raw = session::encoded(next);
+                        item.identity = Some(*after);
+                        seen.insert((key(next), item.identity))
                     } else {
-                        seen.insert(old)
+                        seen.insert((old, item.identity))
                     }
                 });
             }
@@ -243,7 +296,13 @@ impl Browser {
             let folders: HashSet<_> = tab.selected.iter().filter_map(|i| tab.entries.get(*i))
                 .filter(|entry| entry.dir).map(|e| e.path.as_path()).collect();
             for path in paths.into_iter().filter(|p| p.is_absolute()) {
-                selection.insert(key(&path), Item::new(&path, folders.contains(path.as_path())));
+                let item = Item::new(&path, folders.contains(path.as_path()));
+                if item.identity.is_none() {
+                    self.error(unavailable());
+                    cx.notify();
+                    return;
+                }
+                selection.insert(key(&path), item);
             }
             if selection.is_empty() {
                 return;
@@ -300,6 +359,7 @@ impl Browser {
                 data.last_id = data.last_id.checked_add(1).ok_or_else(|| {
                     crate::tr!("無法建立更多標籤", "タグの上限に達しました", "Tag limit reached").to_owned()
                 })?;
+                if selection.values().any(|item| !item.current()) { return Err(unavailable()); }
                 let items = selection.values().cloned().collect();
                 data.tags.insert(data.last_id, Tag { name, color, items });
             }
@@ -317,6 +377,9 @@ impl Browser {
         if selected.is_empty() { return; }
         let result = self.tags.update(|data| {
             let tag = data.tags.get_mut(&id).ok_or_else(missing)?;
+            if selected.values().any(|item| !item.current()) { return Err(unavailable()); }
+            tag.items.retain(|item| selected.get(&key(&item.path()))
+                .is_none_or(|chosen| chosen.identity == item.identity));
             let mut missing: BTreeMap<&str, _> = selected.iter().map(|(k, v)| (k.as_str(), v)).collect();
             for item in &tag.items {
                 missing.remove(key(&item.path()).as_str());

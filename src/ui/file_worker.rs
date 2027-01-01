@@ -84,6 +84,7 @@ fn serve(requests: mpsc::Receiver<Request>) {
                 continue;
             }
             Ok(Request::Run(window, (job, progress, observed))) => {
+                let _lease = super::scheduler::files(super::jobs::Drives::file(&job), || progress.cancelled());
                 let clearing = matches!(job, Work::ClearHistory);
                 let undo = match &job {
                     Work::Undo(id) => Some(*id),
@@ -230,6 +231,7 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
                     } else {
                         None
                     };
+                    let guards = this.jobs.files.front().map(|job| job.progress.clone());
                     let planned = this.jobs.complete(&result, record);
                     this.pending = this.jobs.files.len();
                     if clearing {
@@ -243,10 +245,12 @@ pub(super) fn start(cx: &mut Cx) -> WorkQueue {
                         let moved: HashSet<_> = moved.into_iter().collect();
                         this.basket.retain(|path| !moved.contains(path));
                     }
+                    let record = record.map(|r| r.id);
                     this.report(result);
+                    let record = record.and_then(|id| this.timeline.iter().find(|row| row.id == id).map(|r| r.as_ref()));
                     if this.prefs.tags_enabled && (new_record || undo.is_some()) {
                         let changes = tag_moves(&previous, &this.timeline, new_record, undo);
-                        if !changes.is_empty() && let Err(reason) = this.tags.remap(&changes) {
+                        if !changes.is_empty() && let Err(reason) = this.tags.remap(&changes, guards.as_deref(), record) {
                             this.status.push_str(&crate::tf!(
                                 "　標籤路徑無法更新。{reason}",
                                 "　タグのパスを更新できません。{reason}",

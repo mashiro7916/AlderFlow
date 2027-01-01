@@ -1,14 +1,9 @@
 using System;
 using System.Drawing;
-using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Threading;
 using System.Windows.Forms;
 
 internal static partial class Setup
 {
-    [DllImport("kernel32.dll")] static extern ushort SetThreadUILanguage(ushort languageId);
-
     // Keep each name in its own language even when Windows uses a different one.
     static bool ChooseLanguage()
     {
@@ -76,9 +71,7 @@ internal static partial class Setup
             if (form.ShowDialog() != DialogResult.OK) return false;
         }
         // Native dialogs use the selected resources when available on Windows.
-        var culture = CultureInfo.GetCultureInfo(L("zh-TW", "ja-JP", "en-US"));
-        Thread.CurrentThread.CurrentUICulture = culture;
-        SetThreadUILanguage((ushort)culture.LCID);
+        ApplyDialogLanguage();
         return true;
     }
 }

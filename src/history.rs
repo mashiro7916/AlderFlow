@@ -88,6 +88,10 @@ pub struct Effect {
     pub undo_issue: Option<String>,
 }
 impl Effect {
+    pub(crate) fn tag_key(&self) -> Option<(u64, [u8; 16], u64)> {
+        self.stamp.as_ref()?.tag_key()
+    }
+
     pub fn success(source: Option<PathBuf>, target: Option<PathBuf>) -> Self {
         Self {
             source,

@@ -159,6 +159,8 @@ jobs:
         run: |
           rustup default stable-x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Rust MSVC toolchain unavailable.' }
+          cargo test --release --locked --target-dir target
+          if ($LASTEXITCODE -ne 0) { throw 'Windows checks failed. Packaging and publishing stopped.' }
           cargo build --release --locked --target-dir target
           if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
           & .\distribution\package.ps1 -BaseDir $env:GITHUB_WORKSPACE

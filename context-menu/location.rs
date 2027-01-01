@@ -40,7 +40,9 @@ const INSTALLED: &str = r"Software\AlderFlow\ShellIntegration";
 const DEVELOPMENT: &str = r"Software\AlderFlowDev\ShellIntegration";
 
 fn local_launcher(raw: OsString) -> Option<PathBuf> {
-    let path = PathBuf::from(raw);
+    // Accept the same quoted, verbatim and legacy entries as the app and setup.
+    let normalized = raw.to_str()?.trim().trim_matches('"').replace('/', "\\");
+    let path = PathBuf::from(normalized.strip_prefix(r"\\?\").unwrap_or(&normalized));
     if !path.is_absolute()
         || !matches!(path.components().next(), Some(Component::Prefix(p))
             if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
@@ -74,6 +76,9 @@ fn resolve(read: impl Fn(&str, &str) -> Option<OsString>) -> Option<PathBuf> {
             let owner = local_launcher(read(INSTALLED, "Owner")?)?;
             let same = |other: &std::path::Path| {
                 owner.as_os_str().eq_ignore_ascii_case(other.as_os_str())
+                    || owner.canonicalize().is_ok_and(|resolved| {
+                        other.canonicalize().is_ok_and(|path| path == resolved)
+                    })
             };
             (same(&launcher) || same(&launcher.with_file_name(r"app\AlderFlow.exe"))).then_some(launcher)
         }

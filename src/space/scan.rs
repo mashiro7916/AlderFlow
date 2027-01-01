@@ -122,7 +122,7 @@ pub fn commit(checkpoint: &Path) {
     }
 }
 
-fn path_key(path: &Path) -> PathBuf {
+pub(super) fn path_key(path: &Path) -> PathBuf {
     let text = path
         .as_os_str()
         .to_string_lossy()
@@ -327,6 +327,10 @@ struct Scan<'a> {
     bytes: u64,
     index: [u64; 3],
     retry: HashSet<u64>,
+    // Failed directories already have a row. Other failures (e.g. drive
+    // offline, access denied reading a child) need their old row as well.
+    stale: HashSet<PathBuf>,
+    listed: HashSet<PathBuf>,
 }
 
 impl Scan<'_> {
@@ -343,23 +347,65 @@ impl Scan<'_> {
         self.rows.push(row);
     }
 
-    fn unreadable(&mut self, dir: &Path) {
+    fn unreadable(&mut self, path: &Path, listed: bool) {
         self.control.skip();
-        self.retry.insert(fingerprint(dir));
+        self.retry.insert(fingerprint(path));
+        if let Some(parent) = path.parent() {
+            self.retry.insert(fingerprint(parent));
+        }
+        let key = path_key(path);
+        if listed {
+            self.listed.insert(key.clone());
+        }
+        self.stale.insert(key);
+    }
+
+    fn retain_unreadable(&mut self, previous: &[Row]) -> Result<(), String> {
+        if !self.stale.is_empty() {
+            for (i, row) in previous.iter().enumerate() {
+                if i % 1024 == 0 {
+                    self.control.check()?;
+                }
+                let key = path_key(&row.path);
+                if self.listed.contains(&key)
+                    || !key.ancestors().any(|p| self.stale.contains(p))
+                    || key.ancestors().any(|p| self.excluded.contains(p) || recycle(p))
+                {
+                    continue;
+                }
+                // The new USN watermark cannot vouch for a cached subtree.
+                // Re-enumerate it entirely the next time it becomes readable.
+                if row.dir {
+                    self.retry.insert(fingerprint(row.path.as_path()));
+                }
+                add_index(&mut self.index, row);
+                self.bytes = self.bytes.saturating_add(row.size);
+                self.rows.push(row.clone());
+            }
+        }
+        *self.control.stale.lock().unwrap() = std::mem::take(&mut self.stale);
+        Ok(())
     }
 
     fn enumerate(&mut self, dir: &Path, pending: &mut Vec<usize>) -> Result<(), String> {
         let Ok(entries) = fs::read_dir(dir) else {
-            self.unreadable(dir);
+            self.unreadable(dir, true);
             return Ok(());
         };
+        // An I/O error mid-listing leaves an unknown suffix. Roll back just
+        // this listing and retain the previous children as a coherent unit.
+        let before = (self.rows.len(), pending.len(), self.index, self.bytes);
         for (i, entry) in entries.enumerate() {
             if i % 64 == 0 {
                 self.control.check()?;
             }
             let Ok(entry) = entry else {
-                self.unreadable(dir);
-                continue;
+                self.rows.truncate(before.0);
+                pending.truncate(before.1);
+                self.index = before.2;
+                self.bytes = before.3;
+                self.unreadable(dir, true);
+                break;
             };
             let path = entry.path();
             if recycle(&path)
@@ -370,7 +416,7 @@ impl Scan<'_> {
             match inspect(path) {
                 Ok(Some(row)) => self.push(row, pending),
                 Ok(None) => {}
-                Err(_) => self.unreadable(dir),
+                Err(_) => self.unreadable(&entry.path(), false),
             }
         }
         Ok(())
@@ -470,8 +516,11 @@ pub fn search_folder(
         bytes: 0,
         index: [0; 3],
         retry: HashSet::new(),
+        stale: HashSet::new(),
+        listed: HashSet::new(),
     };
     scanner.walk(dir.ok_or(crate::tr!("請選擇資料夾。", "フォルダーを選択してください。", "Choose a folder."))?, &HashMap::new(), None, None)?;
+    scanner.retain_unreadable(&[])?;
     control.check()?;
     Ok(scanner.rows)
 }
@@ -533,24 +582,29 @@ pub fn scan(
         bytes: 0,
         index: [0; 3],
         retry: HashSet::new(),
+        stale: HashSet::new(),
+        listed: HashSet::new(),
     };
     let mut error = None;
     for path in roots {
         control.check()?;
         let delta = ntfs::drive(&path).and_then(|d| changes.get(&d));
-        match inspect(path) {
-            Ok(Some(root)) if root.dir => scan.walk(root, &cached, old.as_ref(), delta)?,
+        match inspect(path.clone()) {
+            Ok(Some(root)) if root.dir && !root.online => {
+                scan.walk(root, &cached, old.as_ref(), delta)?;
+            }
             Ok(_) => {
-                control.skip();
+                scan.unreadable(&path, false);
                 error = Some(crate::tr!("所選位置不是可掃描的資料夾，或是連結與重新解析點", "選択した場所はスキャンできないか、リンクまたは再解析ポイントです。", "This location cannot be scanned or is a link or reparse point.").to_owned());
             }
             Err(reason) => {
-                control.skip();
+                scan.unreadable(&path, false);
                 error = Some(reason);
             }
         }
     }
     control.check()?;
+    scan.retain_unreadable(previous)?;
     let Some(last) = scan.rows.last() else {
         return Err(error.unwrap_or_else(|| crate::tr!("無法讀取所選位置", "選択した場所を読み取れません。", "Cannot read the selected location.").to_owned()));
     };

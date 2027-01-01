@@ -20,11 +20,15 @@ const PREFIX: &str = ".alderflow-update-";
 const HELPER: &str = "AlderFlow.Update.exe";
 const NEXT: &str = "AlderFlow.new";
 const CLEANUP: &str = "ALDERFLOW_UPDATE_FINISHED";
+const TRIAL: &str = "ALDERFLOW_UPDATE_TRIAL";
+const PENDING: &str = "pending";
+const READY: &str = "ready";
 const SWITCH: &str = "--apply-alderflow-update";
 
 pub(crate) struct Staged {
     dir: TempDir,
     digest: String,
+    downgrade: bool,
 }
 
 fn file_name_ok(path: &Path) -> bool {
@@ -71,7 +75,7 @@ pub(crate) fn prepare(release: &Release, progress: impl Fn(u64) -> bool) -> Resu
     // be released and can also restore the old core if launching fails.
     fs::copy(&exe, dir.path().join(HELPER))
         .map_err(|e| crate::tf!("無法準備更新程式。{e}", "更新プログラムを準備できません。{e}", "Couldn’t prepare the updater. {e}"))?;
-    Ok(Staged { dir, digest: release.digest.clone() })
+    Ok(Staged { dir, digest: release.digest.clone(), downgrade: release.is_downgrade })
 }
 
 impl Staged {
@@ -79,10 +83,13 @@ impl Staged {
         let helper = self.dir.path().join(HELPER);
         Command::new(&helper)
             .current_dir(self.dir.path())
+            .env_remove(CLEANUP)
+            .env_remove(TRIAL)
             .arg(SWITCH)
             .arg(process::id().to_string())
             .arg(self.digest)
             .arg(crate::language::Language::current().code())
+            .arg(if self.downgrade { "downgrade" } else { "update" })
             .spawn()
             .map_err(|e| crate::tf!(
                 "無法啟動更新程式，已保留目前版本。{e}",
@@ -135,7 +142,64 @@ fn locked_digest(path: &Path) -> Result<(File, String), String> {
     Ok((file, digest))
 }
 
-fn apply(pid: u32, expected: &str) -> Result<(), String> {
+// Older releases do not implement the handshake. Only an explicit downgrade
+// can use this fallback, and only a main window owned by the child counts.
+fn legacy_window(pid: u32) -> bool {
+    use windows::{core::BOOL, Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::*}};
+    struct Probe { pid: u32, found: bool }
+    unsafe extern "system" fn visit(w: HWND, arg: LPARAM) -> BOOL {
+        let probe = unsafe { &mut *(arg.0 as *mut Probe) };
+        let mut owner = 0;
+        let mut text = [0u16; 128];
+        unsafe {
+            GetWindowThreadProcessId(w, Some(&mut owner));
+            if owner == probe.pid && IsWindowVisible(w).as_bool()
+                && GetWindow(w, GW_OWNER).is_err() && GetClassNameW(w, &mut text) > 0
+                && !text.starts_with(&[35, 51, 50, 55, 55, 48]) {
+                let len = GetWindowTextW(w, &mut text);
+                probe.found = len > 0 && String::from_utf16_lossy(&text[..len as usize]).contains("AlderFlow");
+            }
+        }
+        BOOL(i32::from(!probe.found))
+    }
+    let mut probe = Probe { pid, found: false };
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(std::ptr::from_mut(&mut probe) as isize)) };
+    probe.found
+}
+
+fn start_trial(target: &Path, root: &Path, dir: &Path, name: &str, downgrade: bool) -> std::io::Result<()> {
+    let pending = dir.join(PENDING);
+    let ready = dir.join(READY);
+    drop(File::create_new(&pending)?);
+    let mut cmd = Command::new(target);
+    cmd.current_dir(root).env(TRIAL, name);
+    if downgrade { cmd.env(CLEANUP, name); }
+    let mut child = cmd.spawn()?;
+    let limit = std::time::Instant::now() + Duration::from_secs(45);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Err(std::io::Error::other(status.to_string()));
+        }
+        if plain(&ready, false) || (downgrade && legacy_window(child.id())) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= limit {
+            // The child renames pending to ready. Removing pending wins only
+            // if it has not acknowledged startup, including on the deadline.
+            if fs::remove_file(&pending).is_err() && plain(&ready, false) {
+                return Ok(());
+            }
+            child.kill()?;
+            child.wait()?;
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, crate::tr!(
+                "等待啟動超過 45 秒。", "起動の待機が 45 秒を超えました。", "Startup exceeded 45 seconds."
+            )));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn apply(pid: u32, expected: &str, downgrade: bool) -> Result<(), String> {
     let helper = env::current_exe().map_err(|e| e.to_string())?;
     let dir = helper.parent().ok_or(crate::tr!(
         "無法辨識更新目錄。",
@@ -191,8 +255,20 @@ fn apply(pid: u32, expected: &str) -> Result<(), String> {
             "Couldn’t replace the executable. Your original version was kept. {e}"
         ));
     }
-    if let Err(e) = restart() {
-        fs::copy(&helper, &next).and_then(|_| fs::rename(&next, &target))
+    if let Err(e) = start_trial(&target, root, dir, name, downgrade) {
+        drop(_image);
+        if !plain(&target, false) || !plain(dir, true) || locked_digest(&target)?.1 != expected {
+            return Err(crate::tf!(
+                "主程式已變更。保留舊版於 {}。", "実行ファイルが変更されました。旧版は {} にあります。",
+                "The executable changed. Your previous version is at {}.", helper.display()
+            ));
+        }
+        File::create_new(&next).and_then(|mut file| {
+            std::io::copy(&mut File::open(&helper)?, &mut file)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&next, &target)
+        })
             .map_err(|rollback| crate::tf!(
                 "新版啟動失敗，無法還原。舊版保留於 {}。{rollback}",
                 "新しいバージョンを起動できず、復元にも失敗しました。以前のバージョンは {} にあります。{rollback}",
@@ -205,6 +281,25 @@ fn apply(pid: u32, expected: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+// Called only after the first window has been initialized and routed.
+// A legacy updater sets CLEANUP alone and still benefits from delayed cleanup.
+pub(crate) fn ready() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Ok(name) = env::var(TRIAL) {
+            let Ok(exe) = env::current_exe() else { return };
+            if !stage_name(&name) || !file_name_ok(&exe) { return; }
+            let Some(root) = exe.parent() else { return };
+            let dir = root.join(&name);
+            if !plain(&dir, true) || !plain(&dir.join(PENDING), false)
+                || fs::rename(dir.join(PENDING), dir.join(READY)).is_err() { return; }
+            finish(name);
+        } else if let Ok(name) = env::var(CLEANUP) {
+            finish(name);
+        }
+    });
 }
 
 fn finish(name: String) {
@@ -225,9 +320,9 @@ fn remove_stage(dir: PathBuf) {
         if !plain(&dir, true) { return; }
         let helper = dir.join(HELPER);
         if !plain(&helper, false) || fs::remove_file(&helper).is_ok() {
-            let next = dir.join(NEXT);
-            if plain(&next, false) {
-                let _ = fs::remove_file(next);
+            for file in [NEXT, PENDING, READY] {
+                let path = dir.join(file);
+                if plain(&path, false) { let _ = fs::remove_file(path); }
             }
             let _ = fs::remove_dir(&dir);
             return;
@@ -247,13 +342,11 @@ pub(crate) fn handle_startup() -> bool {
         if let Some(language) = args.next().and_then(|s| crate::language::Language::from_code(s.to_str()?)) {
             language.set_current();
         }
-        if let Err(e) = apply(pid, &digest) {
+        let downgrade = args.next().as_deref() == Some(OsStr::new("downgrade"));
+        if let Err(e) = apply(pid, &digest, downgrade) {
             crate::integration::alert(&e);
         }
         return true;
-    }
-    if let Ok(name) = env::var(CLEANUP) {
-        finish(name);
     }
     false
 }

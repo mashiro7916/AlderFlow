@@ -13,6 +13,7 @@ impl Browser {
         cx: &mut Cx,
     ) {
         use shell::identity::Guards;
+        self.keyboard_nav = Default::default();
         self.jobs.confirming = retry.or_else(|| match &dialog {
             Modal::Recycle(paths) => Some(Guards::capture(paths, None, true)),
             Modal::Rename(path) => Some(Guards::capture([path], path.parent(), false)),
@@ -27,7 +28,7 @@ impl Browser {
         let value = match &dialog {
             Modal::Address(p) => Some(self.panels[*p].tab().path.to_string_lossy().into_owned()),
             Modal::Rename(path) => Some(title(path)),
-            Modal::Create(_) => Some("新增資料夾".to_owned()),
+            Modal::Create(_) => Some(crate::tr!("新增資料夾", "新しいフォルダー", "New folder").to_owned()),
             _ => None,
         };
         if let Modal::Preview(e) = &dialog {
@@ -46,6 +47,7 @@ impl Browser {
         cx.notify();
     }
     pub(in crate::ui) fn dismiss(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.keyboard_nav = Default::default();
         self.jobs.confirming = None;
         if self.menu_busy && matches!(self.dialog, Some(Modal::Settings)) {
             return;

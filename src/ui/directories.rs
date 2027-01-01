@@ -42,6 +42,7 @@ impl Browser {
         }
     }
     pub(super) fn directory_changed(&mut self, id: u64, cx: &mut Cx) {
+        self.tags.invalidate();
         if self.pending != 0 {
             return;
         } // completed operations already request a refresh
@@ -121,6 +122,7 @@ impl Browser {
     }
 
     pub(super) fn load(&mut self, p: usize, cx: &mut Cx) {
+        self.tags.invalidate();
         let tab = self.panels[p].tab_mut();
         tab.cancel.store(true, Ordering::Relaxed);
         if tab.flat && self.single && p != self.active {

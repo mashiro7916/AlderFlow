@@ -15,6 +15,7 @@ pub(super) fn modal_backdrop() -> Div {
 pub(super) fn modal_surface() -> Div {
     div()
         .occlude()
+        .tab_group()
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -38,14 +39,15 @@ pub(super) fn modal_header(glyph: &'static str, title: &'static str, tone: u32) 
             div()
                 .text_size(px(17.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .flex_shrink_0()
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
 }
 
 pub(super) fn modal_close(id: &'static str, cx: &Cx) -> Stateful<Div> {
     line()
-        .id(id)
+        .id(id).keyboard_button()
         .size(px(32.))
         .flex_shrink_0()
         .justify_center()
@@ -62,7 +64,9 @@ pub(super) fn modal_footer() -> Div {
         .w_full()
         .flex_shrink_0()
         .justify_end()
-        .h(px(60.))
+        .flex_wrap()
+        .min_h(px(60.))
+        .py(px(12.))
         .px(px(20.))
         .gap(px(8.))
         .border_t_1()
@@ -72,7 +76,7 @@ pub(super) fn modal_footer() -> Div {
 
 pub(super) fn modal_action(id: &'static str, fill: Option<u32>) -> Stateful<Div> {
     line()
-        .id(id)
+        .id(id).keyboard_button()
         .justify_center()
         .flex_shrink_0()
         .min_w(px(84.))
@@ -97,7 +101,7 @@ pub(super) fn problem_banner(id: &'static str, message: String) -> Stateful<Div>
         .id(id)
         .max_h(px(76.))
         .overflow_y_scroll()
-        .bg(rgb(0xfce9e8))
+        .bg(rgb(DANGER_WASH))
         .text_color(rgb(RED))
         .px(px(20.))
         .py_2()
@@ -176,8 +180,8 @@ impl Browser {
                 ));
                 (crate::tr!("清除全部操作紀錄？", "操作履歴をすべて消去しますか？", "Clear all history?"), crate::tr!("清除紀錄", "履歴を消去", "Clear history"), "\u{e74d}")
             }
-            Modal::Basket { dest, drag_excluded } => {
-                return self.basket_modal(dest, drag_excluded, bounds, cx);
+            Modal::Basket { dest, .. } => {
+                return self.basket_modal(dest, bounds, cx);
             }
             Modal::Zip(files, to) => {
                 items = Some(files);
@@ -303,7 +307,8 @@ impl Browser {
                             .px_2()
                             .border_1()
                             .rounded_md()
-                            .border_color(rgb(if self.problem.is_empty() { TEAL } else { RED }))
+                            .border_color(rgb(if self.problem.is_empty() { CONTROL } else { RED }))
+                            .in_focus(|d| d.border_color(rgb(TEAL)))
                             .overflow_hidden()
                             .child(self.input.clone()),
                     ),

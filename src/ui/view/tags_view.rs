@@ -12,7 +12,7 @@ fn dot(color: u32) -> Div {
 }
 
 fn tool(id: &'static str, glyph: &'static str, label: &'static str, color: u32) -> Stateful<Div> {
-    line().id(id).size(px(32.)).flex_shrink_0().justify_center().rounded_md()
+    line().id(id).keyboard_button().size(px(32.)).flex_shrink_0().justify_center().rounded_md()
         .cursor_pointer().hover(|d| d.bg(rgb(BORDER))).tooltip(tip(label))
         .child(icon(glyph, color, 15.))
 }
@@ -74,7 +74,7 @@ impl Browser {
                 line().id(("tag-row", i)).w_full().h(px(44.)).gap_1().pr_1().rounded_md()
                     .hover(|d| d.bg(rgb(HOVER)))
                     .child(
-                        line().id("tag-select").h_full().flex_1().min_w_0().px_2().gap_3()
+                        line().id("tag-select").keyboard_button().h_full().flex_1().min_w_0().px_2().gap_3()
                             .cursor_pointer()
                             .tooltip(tip(format!("{} · {action}", tag.name)))
                             .when(n != 0, |d| d.child(check))
@@ -111,14 +111,14 @@ impl Browser {
 
     fn tagged_row(&self, row: usize, id: u64, item: &Item, cx: &Cx) -> Stateful<Div> {
         let path = item.path();
-        let open = path.clone();
-        let locate = path.clone();
+        let open = item.clone();
+        let locate = item.clone();
         let folder = item.folder;
         let parent = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
         line().id(("tagged-item", row)).w_full().h(px(54.)).pl(px(20.)).pr_3().gap_2()
             .hover(|d| d.bg(rgb(HOVER)))
             .child(
-                line().id("tag-open").h_full().min_w_0().flex_1().gap_3().cursor_pointer()
+                line().id("tag-open").keyboard_button().h_full().min_w_0().flex_1().gap_3().cursor_pointer()
                     .tooltip(tip(path.display().to_string()))
                     .child(if folder { icon("\u{e8b7}", GOLD, 17.) } else { path_icon(&path) })
                     .child(
@@ -127,10 +127,15 @@ impl Browser {
                             .child(minor(parent).text_ellipsis_start()),
                     )
                     .on_click(cx.listener(move |this, _, w, cx| {
+                        if !open.current() {
+                            this.problem = tags::unavailable();
+                            cx.notify();
+                            return;
+                        }
                         if folder {
-                            this.space_locate_path(open.clone(), true, w, cx);
+                            this.space_locate_path(open.path(), true, w, cx);
                         } else {
-                            this.open_frequent(&open, w, cx);
+                            this.open_frequent(&open.path(), w, cx);
                         }
                     })),
             )
@@ -138,7 +143,12 @@ impl Browser {
                 tool("tag-locate", "\u{e838}", crate::tr!(
                     "開啟所在位置", "保存場所を開く", "Open file location"
                 ), SECONDARY).on_click(cx.listener(move |this, _, w, cx| {
-                    this.space_locate_path(locate.clone(), false, w, cx);
+                    if !locate.current() {
+                        this.problem = tags::unavailable();
+                        cx.notify();
+                        return;
+                    }
+                    this.space_locate_path(locate.path(), false, w, cx);
                 })),
             )
             .child(
@@ -160,7 +170,7 @@ impl Browser {
         ];
         for (i, color) in COLORS.into_iter().enumerate() {
             colors = colors.child(
-                line().id(("tag-color", i)).size(px(32.)).justify_center()
+                line().id(("tag-color", i)).keyboard_button().size(px(32.)).justify_center()
                     .rounded(px(16.)).border_2()
                     .border_color(rgb(if color == selected { TEAL } else { PAPER }))
                     .cursor_pointer().hover(|d| d.bg(rgb(HOVER))).tooltip(tip(names[i]))
