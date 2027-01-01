@@ -478,4 +478,35 @@ pub fn validate_plan(
 }
 
 #[cfg(test)]
+pub(crate) mod test_fixture {
+    use std::sync::{Mutex, MutexGuard};
+
+    // These tests exercise the same single analysis slot as the app. A scan
+    // stages one checkpoint until commit, and duplicate checks consume the
+    // most recent comparison. Keep both isolated for a fixture's lifetime.
+    static ANALYSIS: Mutex<()> = Mutex::new(());
+
+    pub(crate) struct Fixture {
+        dir: tempfile::TempDir,
+        _slot: MutexGuard<'static, ()>,
+    }
+
+    impl Fixture {
+        pub(crate) fn new() -> Self {
+            let slot = ANALYSIS.lock().unwrap_or_else(|err| err.into_inner());
+            let exe = std::env::current_exe().expect("locate the test executable");
+            let dir = tempfile::Builder::new()
+                .prefix("alderflow-space-")
+                .tempdir_in(exe.parent().expect("locate the test output directory"))
+                .expect("create an isolated analysis test directory");
+            Self { dir, _slot: slot }
+        }
+
+        pub(crate) fn path(&self) -> &std::path::Path {
+            self.dir.path()
+        }
+    }
+}
+
+#[cfg(test)]
 mod space_plan_test;
